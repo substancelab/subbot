@@ -13,6 +13,7 @@ A Matrix bot that answers chat commands in rooms and direct messages, including 
 | `!unregister` | Unregisters you and deletes everything the bot has stored about you |
 | `!github …` | Shows your GitHub pull requests, reviews and assignments, see below |
 | `!google …` | Signs you in with your Google Workspace account, see below |
+| `!schedule` | Shows what you're scheduled for today in Float, see below |
 
 ## GitHub
 
@@ -65,6 +66,26 @@ Signing in with your company Google Workspace account proves your work email add
 - **DMs only.** The Google commands only work in a DM. Otherwise someone else in the room could enter your code with their own account.
 - **Deleting it.** `!google logout` and `!unregister` delete the stored address.
 
+## Schedule
+
+`!schedule` shows what you're scheduled for today in [Float](https://www.float.com/): your project allocations with client, project, task, notes and hours, plus any time off.
+
+1. Sign in with `!google login` first (see above). The bot finds you in Float by your verified work email address.
+2. Send `!schedule` in a direct message with the bot.
+
+```
+Your schedule for today, Tuesday 15 December:
+- Off: Doctor (2 h)
+- Acme: Website, Frontend (4.5 h)
+  Checkout flow
+- Internal (1 h, tentative)
+Total: 5.5 h
+```
+
+- **What's shown.** Tentative allocations and time off are marked as such. Draft, canceled and declined entries are left out, and so are weekends and holidays.
+- **Email has to match.** If the bot can't find you, check that your Float profile uses the same email address as your Google account.
+- **DMs only.** `!schedule` only works in a DM, because schedules include client names.
+
 ## Running the bot
 
 ```bash
@@ -79,6 +100,8 @@ It needs Rust (see `.tool-versions`). Set these environment variables, for examp
 | `MATRIX_USERNAME`, `MATRIX_PASSWORD` | The bot's account |
 | `MATRIX_RECOVERY_KEY` | The account's recovery key, needed for encrypted rooms on a new device |
 | `GITHUB_CLIENT_ID` | Enables the `!github` commands, see below |
+| `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL` | Enable `!schedule`, see below. Set both or neither. |
+| `SUBBOT_TIMEZONE` | The time zone that decides what "today" is for `!schedule`. Defaults to `Europe/Copenhagen`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` | Enable the `!google` commands, see below. Set all three or none. |
 
 The bot keeps its login, encryption keys and database in `data/`. Keep that folder private: it contains access tokens.
@@ -99,3 +122,9 @@ Without `GITHUB_CLIENT_ID`, the bot runs normally and replies to `!github` that 
 4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to the client's ID and secret, set `GOOGLE_WORKSPACE_DOMAIN` to your domain (e.g. `substancelab.com`), and restart the bot.
 
 The bot also checks the domain itself, so a personal Google account is rejected even if the consent screen allows it.
+
+### Setting up Float
+
+1. As the Float account owner, copy the API token from **Account Settings → Integrations**. It can read and change everything in the Float account, so treat it like a password. The bot only reads.
+2. Set `FLOAT_API_TOKEN` to the token, and `FLOAT_CONTACT_EMAIL` to an address Float can contact about the integration. Float requires one in every request.
+3. Restart the bot. `!schedule` needs Google sign-in to be set up as well.

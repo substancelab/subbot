@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 gethostname = "1.1.0"
+jiff = { version = "~1.0.3", features = ["serde", "tzdb-bundle-always"] }
 matrix-sdk = "0.20.0"
 rand = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "query", "rustls", "http2"] }

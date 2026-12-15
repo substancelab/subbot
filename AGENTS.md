@@ -19,6 +19,8 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `SUBBOT_DATA_DIR`: where the session and key store live. Defaults to `data/`.
 - `GITHUB_CLIENT_ID`: the client ID of the GitHub OAuth App that `!github` uses. The app must have "Enable Device Flow" switched on. No client secret is needed. If this isn't set, the `!github` commands are disabled.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN`: a Google OAuth client of type "TVs and Limited Input devices", and the Workspace domain allowed to sign in. Set all three or none; a partial set stops the bot at startup. If none are set, the `!google` commands are disabled.
+- `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL`: a Float API token, and the contact email Float requires in the User-Agent. Set both or neither; without them, `!schedule` is disabled.
+- `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!schedule`. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
 ## Development
@@ -82,6 +84,16 @@ Element encrypts DMs by default and only sends message keys to devices that thei
 - **No tokens kept.** The token is revoked right after the userinfo call, which also revokes the refresh token Google always issues for devices. Only the lower-cased email is stored, in `google_accounts`.
 
 Command helpers shared by all commands: `message.reply(text)` and `message.is_private()`. `is_private()` is true for rooms with at most two members (joined or invited).
+
+### Float
+
+`src/float.rs` is a read-only Float client. `src/commands/schedule.rs` implements `!schedule`.
+
+- **One token reads everything.** Float's API token reads the whole account. So the bot only ever looks up the person whose email the user proved with `!google login` (`db.google_email`). Never let users name another person or type in an email address.
+- **Allocations.** Float's API calls them tasks. `/tasks` is filtered by `people_id` and the date, with `expand=task_days`. A task counts for today only if `task_days` contains today. That list accounts for repeats, weekends, holidays and availability. Draft (status 0) and canceled (4) allocations are skipped.
+- **Time off.** `/timeoffs` can't be filtered by person, so the bot fetches everyone's time off for the day and keeps the entries whose `people_ids` include the user. Declined entries (status -1) are skipped. Repeating time off is only matched against its first occurrence's date range.
+- **Project names.** Project and client names come from `/projects/{id}` and `/clients/{id}`, cached per request.
+- **Rate limit.** Float allows 200 GET requests a minute for the whole company, and `!schedule` makes roughly 3 + 2 per project.
 
 ### Sync and dispatch
 

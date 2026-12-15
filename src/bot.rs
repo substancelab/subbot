@@ -21,6 +21,7 @@ use tracing::{error, info, warn};
 use crate::{
     commands::{self, Message},
     db::Db,
+    float::{Float, Schedule},
     github::GitHub,
     google::Google,
 };
@@ -39,6 +40,18 @@ pub struct Config {
     pub github_client_id: Option<String>,
     /// Without it, the `!google` commands are disabled.
     pub google: Option<GoogleConfig>,
+    /// Without it, `!schedule` is disabled.
+    pub float: Option<FloatConfig>,
+    /// The IANA time zone that decides what "today" is for `!schedule`.
+    pub time_zone: String,
+}
+
+pub struct FloatConfig {
+    /// An API token from Float's Account Settings → Integrations. It can read
+    /// the whole account.
+    pub token: String,
+    /// Float requires a contact email in every request's User-Agent.
+    pub contact_email: String,
 }
 
 /// A Google OAuth client of type "TVs and Limited Input devices", and the
@@ -96,6 +109,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         }
     };
     client.add_event_handler_context(google);
+    let schedule = match &config.float {
+        Some(float) => Some(Schedule {
+            float: Float::new(float.token.clone(), &float.contact_email)?,
+            time_zone: jiff::tz::TimeZone::get(&config.time_zone)
+                .with_context(|| format!("Unknown time zone {}", config.time_zone))?,
+        }),
+        None => {
+            info!("FLOAT_API_TOKEN isn't set, so !schedule is disabled");
+            None
+        }
+    };
+    client.add_event_handler_context(schedule);
     client.add_event_handler(on_message);
 
     info!(
@@ -278,6 +303,7 @@ async fn on_message(
     Ctx(db): Ctx<Db>,
     Ctx(github): Ctx<Option<GitHub>>,
     Ctx(google): Ctx<Option<Google>>,
+    Ctx(schedule): Ctx<Option<Schedule>>,
 ) {
     if room.state() != RoomState::Joined || Some(event.sender.as_ref()) == client.user_id() {
         return;
@@ -294,6 +320,7 @@ async fn on_message(
         db,
         github,
         google,
+        schedule,
     })
     .await
     {

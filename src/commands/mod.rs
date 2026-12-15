@@ -3,6 +3,7 @@ mod github;
 mod google;
 mod ping;
 mod register;
+mod schedule;
 mod unregister;
 mod volunteer;
 
@@ -14,7 +15,7 @@ use matrix_sdk::{
 };
 use tracing::info;
 
-use crate::{db::Db, github::GitHub, google::Google};
+use crate::{db::Db, float::Schedule, github::GitHub, google::Google};
 
 /// A text message that may contain a command, along with the room it was sent
 /// in. Encrypted messages arrive here already decrypted.
@@ -27,6 +28,8 @@ pub struct Message {
     pub github: Option<GitHub>,
     /// `None` when Google sign-in isn't configured.
     pub google: Option<Google>,
+    /// `None` when Float isn't configured.
+    pub schedule: Option<Schedule>,
 }
 
 impl Message {
@@ -80,6 +83,10 @@ pub static COMMANDS: &[Command] = &[
     Command {
         trigger: "!register",
         handler: |message| Box::pin(register::handle(message)),
+    },
+    Command {
+        trigger: "!schedule",
+        handler: |message| Box::pin(schedule::handle(message)),
     },
     Command {
         trigger: "!unregister",

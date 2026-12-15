@@ -1,6 +1,7 @@
 mod bot;
 mod commands;
 mod db;
+mod float;
 mod github;
 mod google;
 
@@ -45,6 +46,11 @@ async fn main() -> anyhow::Result<()> {
             .unwrap_or_else(|| format!("subbot ({})", gethostname::gethostname().to_string_lossy())),
         github_client_id: env::var("GITHUB_CLIENT_ID").ok().filter(|id| !id.is_empty()),
         google: google_config()?,
+        float: float_config()?,
+        time_zone: env::var("SUBBOT_TIMEZONE")
+            .ok()
+            .filter(|zone| !zone.is_empty())
+            .unwrap_or_else(|| "Europe/Copenhagen".to_owned()),
     };
 
     bot::run(config).await
@@ -66,5 +72,18 @@ fn google_config() -> anyhow::Result<Option<bot::GoogleConfig>> {
             "Set all of {} to enable Google sign-in, or none of them",
             names.join(", ")
         ),
+    }
+}
+
+/// Float needs an API token and a contact email for its required User-Agent,
+/// or neither to leave `!schedule` disabled.
+fn float_config() -> anyhow::Result<Option<bot::FloatConfig>> {
+    let names = ["FLOAT_API_TOKEN", "FLOAT_CONTACT_EMAIL"];
+    let values = names.map(|name| env::var(name).ok().filter(|value| !value.is_empty()));
+
+    match values {
+        [Some(token), Some(contact_email)] => Ok(Some(bot::FloatConfig { token, contact_email })),
+        [None, None] => Ok(None),
+        _ => bail!("Set both {} to enable !schedule, or neither", names.join(" and ")),
     }
 }
