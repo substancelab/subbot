@@ -20,9 +20,25 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `GITHUB_CLIENT_ID`: the client ID of the GitHub OAuth App that `!github` uses. The app must have "Enable Device Flow" switched on. No client secret is needed. If this isn't set, the `!github` commands are disabled.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN`: a Google OAuth client of type "TVs and Limited Input devices", and the Workspace domain allowed to sign in. Set all three or none; a partial set stops the bot at startup. If none are set, the `!google` commands are disabled.
 - `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL`: a Float API token, and the contact email Float requires in the User-Agent. Set both or neither; without them, `!today` leaves out Float projects.
-- `GOOGLE_SERVICE_ACCOUNT_KEY_FILE`: path to a Google service account JSON key with domain-wide delegation for `calendar.readonly`. Without it, `!today` leaves out calendar events. Real keys belong outside the repo or in the gitignored `secrets/`.
+- `GOOGLE_SERVICE_ACCOUNT_KEY` (the JSON itself) or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` (a path to it), not both: a Google service account key with domain-wide delegation for `calendar.readonly`. Without it, `!today` leaves out calendar events. Real key files belong outside the repo or in the gitignored `secrets/`.
 - `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!today`. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
+
+## Deployment
+
+Production runs on a native Hatchbox cluster as a worker process with the command `bin/subbot`. Hatchbox doesn't support Rust, so `.hatchbox/build` does three things:
+
+- installs rustup if it's missing
+- builds with `CARGO_TARGET_DIR=$DIR/cargo-target`, which persists across releases, so dependencies aren't recompiled each deploy
+- copies the binary to `bin/subbot` in the release
+
+Some consequences for development:
+
+- **Rust version.** `rust-toolchain.toml` pins it; bump it there.
+- **SQLite.** It's bundled (`rusqlite` with `bundled`, which `matrix-sdk-sqlite` shares), so servers need no SQLite library.
+- **Configuration** comes only from environment variables (`MATRIX_HOMESERVER_URL` included), because Hatchbox can't upload files.
+- **The data directory.** `SUBBOT_DATA_DIR` must point outside the release directories.
+- **Logs** go to stdout, without ANSI colors when it isn't a terminal.
 
 ## Development
 

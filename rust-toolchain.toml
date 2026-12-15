@@ -1,0 +1,6 @@
+# rustup installs this toolchain automatically wherever cargo runs, including
+# the Hatchbox build in .hatchbox/build.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

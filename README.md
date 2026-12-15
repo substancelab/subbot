@@ -101,6 +101,8 @@ Total: 5.5 h
 script/run [-d]
 ```
 
+The homeserver URL comes from `MATRIX_HOMESERVER_URL`, or from an argument after `-d`.
+
 It needs Rust (see `.tool-versions`). Set these environment variables, for example in `mise.local.toml`, which is gitignored:
 
 | Variable | |
@@ -109,12 +111,37 @@ It needs Rust (see `.tool-versions`). Set these environment variables, for examp
 | `MATRIX_USERNAME`, `MATRIX_PASSWORD` | The bot's account |
 | `MATRIX_RECOVERY_KEY` | The account's recovery key, needed for encrypted rooms on a new device |
 | `GITHUB_CLIENT_ID` | Enables the `!github` commands, see below |
-| `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | Path to a Google service account key, so `!today` can show calendar events, see below |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | A Google service account's JSON key, inline or as a file path, so `!today` can show calendar events, see below |
 | `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL` | Let `!today` show Float projects, see below. Set both or neither. |
 | `SUBBOT_TIMEZONE` | The time zone that decides what "today" is for `!today`. Defaults to `Europe/Copenhagen`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` | Enable the `!google` commands, see below. Set all three or none. |
 
 The bot keeps its login, encryption keys and database in `data/`. Keep that folder private: it contains access tokens.
+
+### Deploying to Hatchbox
+
+The bot runs as a worker process on a native Hatchbox cluster. Hatchbox only installs Ruby and Node there, so `.hatchbox/build` compiles the bot on the server during each deploy:
+
+- It installs rustup once into the deploy user's home. `rust-toolchain.toml` then picks the Rust version.
+- It runs `cargo build --release --locked`, keeping compiled dependencies in `$DIR/cargo-target` so later deploys only recompile the bot. The first deploy takes 10–15 minutes and needs about 2 GB of RAM and 3 GB of disk.
+- It copies the binary to `bin/subbot` in the release.
+
+In the app's settings on Hatchbox:
+
+1. **Process:** one worker process with the command `bin/subbot`. Remove any process left over from the old Ruby bot.
+2. **Environment variables:** everything from the table above that you use, plus:
+
+   | Variable | Value |
+   |---|---|
+   | `SUBBOT_DATA_DIR` | A directory **outside** the release directories, e.g. `/home/deploy/subbot/data`. The bot's Matrix device, encryption keys and database live here, and they must survive deploys. |
+   | `SUBBOT_DEVICE_NAME` | e.g. `subbot (production)` |
+   | `GOOGLE_SERVICE_ACCOUNT_KEY` | The service account's whole JSON key, pasted in as the value. Hatchbox can't upload files. |
+
+Things to know:
+
+- **First start.** Production logs in as a new Matrix device with an empty database. It needs `MATRIX_RECOVERY_KEY` to cross-sign itself, and users have to `!register` and sign in again there.
+- **Backups.** Back up `SUBBOT_DATA_DIR`. If it's lost, the bot logs in as a new device and has to recover its identity with the recovery key.
+- **Only one bot.** Run one bot at a time. A local copy running against the same Matrix account answers every command too.
 
 ### Setting up the GitHub integration
 
@@ -150,7 +177,7 @@ The bot reads calendars through a Google service account with domain-wide delega
    ```
    https://www.googleapis.com/auth/calendar.readonly
    ```
-5. Set `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` to the key file's path and restart the bot.
+5. Set `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` to the key file's path, or paste the file's contents into `GOOGLE_SERVICE_ACCOUNT_KEY`, and restart the bot.
 
 Delegation can take a few minutes to take effect. Until it does, `!today` shows that Google refused access to the calendar.
 

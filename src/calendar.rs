@@ -8,7 +8,7 @@
 //!
 //! See <https://developers.google.com/identity/protocols/oauth2/service-account>.
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use jiff::{
@@ -102,11 +102,10 @@ pub struct Event {
 }
 
 impl Calendar {
-    pub fn from_key_file(path: &Path) -> anyhow::Result<Self> {
-        let json = std::fs::read_to_string(path)
-            .with_context(|| format!("Couldn't read the service account key {}", path.display()))?;
-        let key: ServiceAccountKey = serde_json::from_str(&json)
-            .with_context(|| format!("{} isn't a service account JSON key", path.display()))?;
+    /// `json` is the contents of the service account's JSON key file.
+    pub fn from_key(json: &str) -> anyhow::Result<Self> {
+        let key: ServiceAccountKey =
+            serde_json::from_str(json).context("GOOGLE_SERVICE_ACCOUNT_KEY isn't a service account JSON key")?;
         let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
 
         Ok(Self {
@@ -247,7 +246,7 @@ mod tests {
     #[test]
     fn signs_assertions_with_the_service_account_key() {
         // A throwaway key generated for this test; it isn't used anywhere else.
-        let calendar = super::Calendar::from_key_file("tests/fixtures/service-account.json".as_ref()).unwrap();
+        let calendar = super::Calendar::from_key(include_str!("../tests/fixtures/service-account.json")).unwrap();
         let claims = super::Claims {
             iss: &calendar.client_email,
             sub: "alice@example.org",

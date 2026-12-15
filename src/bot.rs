@@ -43,9 +43,10 @@ pub struct Config {
     pub google: Option<GoogleConfig>,
     /// Without it, `!today` leaves out Float projects.
     pub float: Option<FloatConfig>,
-    /// A Google service account JSON key with domain-wide delegation for
-    /// `calendar.readonly`. Without it, `!today` leaves out calendar events.
-    pub calendar_key_file: Option<PathBuf>,
+    /// The contents of a Google service account JSON key with domain-wide
+    /// delegation for `calendar.readonly`. Without it, `!today` leaves out
+    /// calendar events.
+    pub calendar_key: Option<String>,
     /// The IANA time zone that decides what "today" is for `!today`.
     pub time_zone: String,
 }
@@ -146,10 +147,10 @@ fn services(config: &Config) -> anyhow::Result<Services> {
         }
     };
 
-    let calendar = match &config.calendar_key_file {
-        Some(path) => Some(Calendar::from_key_file(path)?),
+    let calendar = match &config.calendar_key {
+        Some(json) => Some(Calendar::from_key(json)?),
         None => {
-            info!("GOOGLE_SERVICE_ACCOUNT_KEY_FILE isn't set, so !today leaves out calendar events");
+            info!("GOOGLE_SERVICE_ACCOUNT_KEY isn't set, so !today leaves out calendar events");
             None
         }
     };

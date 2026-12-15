@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Hatchbox build hook: compiles the bot on the server and puts the binary at
+# bin/subbot in the release directory. Run the process with `bin/subbot`.
+set -euo pipefail
+
+cd "$RELEASE_DIR"
+export PATH="$HOME/.cargo/bin:$PATH"
+
+# Install rustup once; it lives in the deploy user's home and survives deploys.
+# rust-toolchain.toml then decides which Rust version cargo uses.
+if ! command -v rustup >/dev/null 2>&1; then
+  echo "Installing rustup"
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+    sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+fi
+
+# Keep compiled dependencies outside the release directories, so only the
+# bot itself is recompiled on each deploy. The first build takes a while.
+export CARGO_TARGET_DIR="$DIR/cargo-target"
+mkdir -p "$CARGO_TARGET_DIR"
+
+cargo build --release --locked
+
+mkdir -p bin
+cp "$CARGO_TARGET_DIR/release/subbot" bin/subbot
+echo "Built bin/subbot for ${REVISION:-the current checkout}"
