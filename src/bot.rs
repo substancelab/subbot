@@ -21,6 +21,7 @@ use tracing::{error, info, warn};
 use crate::{
     commands::{self, Message},
     db::Db,
+    github::GitHub,
 };
 
 pub struct Config {
@@ -32,6 +33,9 @@ pub struct Config {
     /// The device's display name, shown in clients' session lists. Defaults to
     /// "subbot (<hostname>)" so runs on different machines can be told apart.
     pub device_name: String,
+    /// The client ID of the GitHub OAuth App used by `!github`. Without it,
+    /// the GitHub commands are disabled.
+    pub github_client_id: Option<String>,
 }
 
 /// What we persist between runs so the bot keeps the same device, and with it
@@ -64,6 +68,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     let db = Db::open(&config.data_dir.join("subbot.db"))?;
     client.add_event_handler_context(db);
+    let github = config.github_client_id.clone().map(GitHub::new).transpose()?;
+    if github.is_none() {
+        info!("GITHUB_CLIENT_ID isn't set, so the !github commands are disabled");
+    }
+    client.add_event_handler_context(github);
     client.add_event_handler(on_message);
 
     info!(
@@ -239,7 +248,13 @@ async fn on_invite(event: StrippedRoomMemberEvent, client: Client, room: Room) {
     });
 }
 
-async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Client, Ctx(db): Ctx<Db>) {
+async fn on_message(
+    event: OriginalSyncRoomMessageEvent,
+    room: Room,
+    client: Client,
+    Ctx(db): Ctx<Db>,
+    Ctx(github): Ctx<Option<GitHub>>,
+) {
     if room.state() != RoomState::Joined || Some(event.sender.as_ref()) == client.user_id() {
         return;
     }
@@ -248,7 +263,15 @@ async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Cli
     };
 
     let body = text.body.clone();
-    if let Err(error) = commands::dispatch(Message { room, event, body, db }).await {
+    if let Err(error) = commands::dispatch(Message {
+        room,
+        event,
+        body,
+        db,
+        github,
+    })
+    .await
+    {
         error!("Command failed: {error:#}");
     }
 }

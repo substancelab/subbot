@@ -1,4 +1,5 @@
 mod echo;
+mod github;
 mod ping;
 mod register;
 mod unregister;
@@ -9,7 +10,7 @@ use std::{future::Future, pin::Pin};
 use matrix_sdk::{Room, ruma::events::room::message::OriginalSyncRoomMessageEvent};
 use tracing::info;
 
-use crate::db::Db;
+use crate::{db::Db, github::GitHub};
 
 /// A text message that may contain a command, along with the room it was sent
 /// in. Encrypted messages arrive here already decrypted.
@@ -18,6 +19,8 @@ pub struct Message {
     pub event: OriginalSyncRoomMessageEvent,
     pub body: String,
     pub db: Db,
+    /// `None` when `GITHUB_CLIENT_ID` isn't set.
+    pub github: Option<GitHub>,
 }
 
 impl Message {
@@ -43,6 +46,10 @@ pub static COMMANDS: &[Command] = &[
     Command {
         trigger: "!echo",
         handler: |message| Box::pin(echo::handle(message)),
+    },
+    Command {
+        trigger: "!github",
+        handler: |message| Box::pin(github::handle(message)),
     },
     Command {
         trigger: "!ping",

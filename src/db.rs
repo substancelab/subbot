@@ -9,10 +9,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Schema migrations, applied in order. `PRAGMA user_version` records how many
 /// have run, so only append to this list; never edit an existing entry.
-const MIGRATIONS: &[&str] = &["CREATE TABLE users (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE users (
         user_id TEXT PRIMARY KEY NOT NULL,
         registered_at INTEGER NOT NULL
-    )"];
+    )",
+    "CREATE TABLE github_accounts (
+        user_id TEXT PRIMARY KEY NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+        login TEXT NOT NULL,
+        access_token TEXT NOT NULL,
+        linked_at INTEGER NOT NULL
+    )",
+];
 
 /// The bot's own data, separate from the SDK's key store. Users are keyed by
 /// their Matrix user ID (`@name:server`), which the homeserver vouches for.
@@ -24,6 +32,11 @@ pub struct Db {
 pub struct User {
     /// Milliseconds since the Unix epoch.
     pub registered_at: i64,
+}
+
+pub struct GitHubAccount {
+    pub login: String,
+    pub access_token: String,
 }
 
 impl Db {
@@ -95,6 +108,44 @@ impl Db {
             .execute("DELETE FROM users WHERE user_id = ?1", params![user_id.as_str()])?;
         Ok(deleted == 1)
     }
+
+    pub fn github_account(&self, user_id: &UserId) -> anyhow::Result<Option<GitHubAccount>> {
+        let account = self
+            .connection()
+            .query_row(
+                "SELECT login, access_token FROM github_accounts WHERE user_id = ?1",
+                params![user_id.as_str()],
+                |row| {
+                    Ok(GitHubAccount {
+                        login: row.get(0)?,
+                        access_token: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(account)
+    }
+
+    /// Links the user to a GitHub account, replacing any earlier link. The
+    /// user must be registered.
+    pub fn link_github(&self, user_id: &UserId, login: &str, access_token: &str) -> anyhow::Result<()> {
+        let now: i64 = MilliSecondsSinceUnixEpoch::now().get().into();
+        self.connection().execute(
+            "INSERT INTO github_accounts (user_id, login, access_token, linked_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (user_id) DO UPDATE SET login = ?2, access_token = ?3, linked_at = ?4",
+            params![user_id.as_str(), login, access_token, now],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false if the user had no linked account.
+    pub fn unlink_github(&self, user_id: &UserId) -> anyhow::Result<bool> {
+        let deleted = self.connection().execute(
+            "DELETE FROM github_accounts WHERE user_id = ?1",
+            params![user_id.as_str()],
+        )?;
+        Ok(deleted == 1)
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +176,24 @@ mod tests {
         assert!(db.unregister_user(alice).unwrap());
         assert!(db.find_user(alice).unwrap().is_none());
         assert!(db.register_user(alice).unwrap());
+    }
+
+    #[test]
+    fn github_accounts_are_deleted_with_the_user() {
+        let db = Db::open_in_memory().unwrap();
+        let alice = user_id!("@alice:example.org");
+
+        assert!(
+            db.link_github(alice, "alice", "token").is_err(),
+            "unregistered users can't link"
+        );
+        db.register_user(alice).unwrap();
+        db.link_github(alice, "alice", "token").unwrap();
+        db.link_github(alice, "alice-work", "token2").unwrap();
+        assert_eq!(db.github_account(alice).unwrap().unwrap().login, "alice-work");
+
+        db.unregister_user(alice).unwrap();
+        assert!(db.github_account(alice).unwrap().is_none());
     }
 
     #[test]

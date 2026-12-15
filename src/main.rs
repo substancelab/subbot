@@ -1,6 +1,7 @@
 mod bot;
 mod commands;
 mod db;
+mod github;
 
 use std::{env, path::PathBuf};
 
@@ -41,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
             .ok()
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| format!("subbot ({})", gethostname::gethostname().to_string_lossy())),
+        github_client_id: env::var("GITHUB_CLIENT_ID").ok().filter(|id| !id.is_empty()),
     };
 
     bot::run(config).await

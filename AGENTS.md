@@ -17,6 +17,7 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `MATRIX_USERNAME`, `MATRIX_PASSWORD`: required, used only for the first login.
 - `MATRIX_RECOVERY_KEY`: the account's recovery key. Needed only to restore the bot's cross-signing identity on a new device.
 - `SUBBOT_DATA_DIR`: where the session and key store live. Defaults to `data/`.
+- `GITHUB_CLIENT_ID`: the client ID of the GitHub OAuth App that `!github` uses. The app must have "Enable Device Flow" switched on. No client secret is needed. If this isn't set, the `!github` commands are disabled.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
 ## Development
@@ -56,6 +57,17 @@ Element encrypts DMs by default and only sends message keys to devices that thei
 - **User data.** `!unregister` deletes the user's row, and it must delete everything stored about them. Foreign keys are switched on, so any new table holding per-user data needs `user_id TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE`.
 - **Migrations.** `MIGRATIONS` lists the schema changes in order, and `PRAGMA user_version` records how many have run. To change the schema, append a new entry; never edit an existing one.
 - **Locking.** Queries run synchronously behind a mutex. That's fine while they're tiny.
+
+### GitHub
+
+`src/github.rs` is a small client for the GitHub API. `src/commands/github.rs` builds the `!github` commands on top of it.
+
+- **Linking accounts.** Users link their own GitHub account with `!github login`, using the OAuth device flow: the bot posts a code, and the user enters it at github.com/login/device.
+- **Background polling.** Waiting for approval can take minutes, so the polling runs in a spawned task. Event handlers must never block for that long.
+- **Tokens.** Each user's token is stored in `github_accounts` with scope `repo`, which covers everything that user can reach on GitHub. Every query runs with the sender's own token.
+- **Search queries.** They use `@me` rather than the stored login, so a renamed GitHub account keeps working.
+- **Rejected tokens.** If GitHub rejects a token (HTTP 401, surfaced as `TokenRevoked`), the bot unlinks the account and asks the user to log in again.
+- **DMs only.** `!github` only works in rooms with at most two members (joined or invited), because the login code and the private repo data are meant for the sender alone.
 
 ### Sync and dispatch
 
