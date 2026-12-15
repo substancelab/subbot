@@ -1,5 +1,6 @@
 mod echo;
 mod github;
+mod google;
 mod ping;
 mod register;
 mod unregister;
@@ -7,10 +8,13 @@ mod volunteer;
 
 use std::{future::Future, pin::Pin};
 
-use matrix_sdk::{Room, ruma::events::room::message::OriginalSyncRoomMessageEvent};
+use matrix_sdk::{
+    Room,
+    ruma::events::room::message::{OriginalSyncRoomMessageEvent, RoomMessageEventContent},
+};
 use tracing::info;
 
-use crate::{db::Db, github::GitHub};
+use crate::{db::Db, github::GitHub, google::Google};
 
 /// A text message that may contain a command, along with the room it was sent
 /// in. Encrypted messages arrive here already decrypted.
@@ -21,6 +25,8 @@ pub struct Message {
     pub db: Db,
     /// `None` when `GITHUB_CLIENT_ID` isn't set.
     pub github: Option<GitHub>,
+    /// `None` when Google sign-in isn't configured.
+    pub google: Option<Google>,
 }
 
 impl Message {
@@ -29,6 +35,18 @@ impl Message {
     pub fn arguments(&self, trigger: &str) -> &str {
         let body = self.body.trim();
         body.strip_prefix(trigger).unwrap_or(body).trim_start()
+    }
+
+    /// Whether only the sender and the bot are in the room (joined or
+    /// invited), so a reply can't be read by anyone else.
+    pub fn is_private(&self) -> bool {
+        self.room.active_members_count() <= 2
+    }
+
+    /// Replies in the same room with a plain-text notice.
+    pub async fn reply(&self, text: &str) -> anyhow::Result<()> {
+        self.room.send(RoomMessageEventContent::notice_plain(text)).await?;
+        Ok(())
     }
 }
 
@@ -50,6 +68,10 @@ pub static COMMANDS: &[Command] = &[
     Command {
         trigger: "!github",
         handler: |message| Box::pin(github::handle(message)),
+    },
+    Command {
+        trigger: "!google",
+        handler: |message| Box::pin(google::handle(message)),
     },
     Command {
         trigger: "!ping",

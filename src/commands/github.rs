@@ -18,17 +18,17 @@ const LIMIT: u8 = 20;
 /// device flow and queries GitHub on their behalf.
 pub async fn handle(message: Message) -> anyhow::Result<()> {
     let Some(github) = message.github.clone() else {
-        return reply(
-            &message,
-            "GitHub isn't set up on this bot (GITHUB_CLIENT_ID is missing).",
-        )
-        .await;
+        return message
+            .reply("GitHub isn't set up on this bot (GITHUB_CLIENT_ID is missing).")
+            .await;
     };
 
     // The login code and the results (private repos, issue titles) are only
     // meant for the sender, so don't post them where others can read along.
-    if message.room.active_members_count() > 2 {
-        return reply(&message, "GitHub commands only work in a direct message with me.").await;
+    if !message.is_private() {
+        return message
+            .reply("GitHub commands only work in a direct message with me.")
+            .await;
     }
 
     let subcommand = message.arguments("!github").split_whitespace().next().unwrap_or("");
@@ -68,24 +68,22 @@ async fn status(message: &Message) -> anyhow::Result<()> {
         Some(account) => format!("You're linked to GitHub as {}.", account.login),
         None => "You haven't linked a GitHub account.".to_owned(),
     };
-    reply(message, &format!("{linked}\n\n{HELP}")).await
+    message.reply(&format!("{linked}\n\n{HELP}")).await
 }
 
 async fn login(message: Message, github: GitHub) -> anyhow::Result<()> {
     if message.db.find_user(&message.event.sender)?.is_none() {
-        return reply(&message, "Send !register first, then !github login.").await;
+        return message.reply("Send !register first, then !github login.").await;
     }
 
     let code = github.request_device_code().await?;
     let minutes = code.expires_in / 60;
-    reply(
-        &message,
-        &format!(
+    message
+        .reply(&format!(
             "Go to {} and enter the code {} within {minutes} minutes. I'll let you know when it's done.",
             code.verification_uri, code.user_code
-        ),
-    )
-    .await?;
+        ))
+        .await?;
 
     // Waiting can take minutes, so do it in the background instead of holding
     // up the handling of other messages.
@@ -109,7 +107,7 @@ async fn login(message: Message, github: GitHub) -> anyhow::Result<()> {
                 format!("Linking your GitHub account didn't work: {error}")
             }
         };
-        if let Err(error) = reply(&message, &text).await {
+        if let Err(error) = message.reply(&text).await {
             warn!("Couldn't send the GitHub login result to {user_id}: {error:#}");
         }
     });
@@ -124,29 +122,29 @@ async fn logout(message: &Message) -> anyhow::Result<()> {
     } else {
         "You haven't linked a GitHub account."
     };
-    reply(message, text).await
+    message.reply(text).await
 }
 
 async fn search(message: &Message, github: &GitHub, query: &str, description: &str) -> anyhow::Result<()> {
     let Some(account) = message.db.github_account(&message.event.sender)? else {
-        return reply(message, "Link your GitHub account first with !github login.").await;
+        return message
+            .reply("Link your GitHub account first with !github login.")
+            .await;
     };
 
     let results = match github.search_issues(&account.access_token, query, LIMIT).await {
         Ok(results) => results,
         Err(error) if error.is::<TokenRevoked>() => {
             message.db.unlink_github(&message.event.sender)?;
-            return reply(
-                message,
-                "GitHub no longer accepts your token, so I've unlinked your account. Run !github login again.",
-            )
-            .await;
+            return message
+                .reply("GitHub no longer accepts your token, so I've unlinked your account. Run !github login again.")
+                .await;
         }
         Err(error) => return Err(error),
     };
 
     if results.items.is_empty() {
-        return reply(message, &format!("You have no {description}.")).await;
+        return message.reply(&format!("You have no {description}.")).await;
     }
 
     let heading = if results.total_count > results.items.len() as u64 {
@@ -178,10 +176,5 @@ async fn search(message: &Message, github: &GitHub, query: &str, description: &s
         .room
         .send(RoomMessageEventContent::notice_html(plain, html))
         .await?;
-    Ok(())
-}
-
-async fn reply(message: &Message, text: &str) -> anyhow::Result<()> {
-    message.room.send(RoomMessageEventContent::notice_plain(text)).await?;
     Ok(())
 }

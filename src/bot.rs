@@ -22,6 +22,7 @@ use crate::{
     commands::{self, Message},
     db::Db,
     github::GitHub,
+    google::Google,
 };
 
 pub struct Config {
@@ -36,6 +37,16 @@ pub struct Config {
     /// The client ID of the GitHub OAuth App used by `!github`. Without it,
     /// the GitHub commands are disabled.
     pub github_client_id: Option<String>,
+    /// Without it, the `!google` commands are disabled.
+    pub google: Option<GoogleConfig>,
+}
+
+/// A Google OAuth client of type "TVs and Limited Input devices", and the
+/// Google Workspace domain whose accounts may sign in.
+pub struct GoogleConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    pub domain: String,
 }
 
 /// What we persist between runs so the bot keeps the same device, and with it
@@ -73,6 +84,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         info!("GITHUB_CLIENT_ID isn't set, so the !github commands are disabled");
     }
     client.add_event_handler_context(github);
+    let google = match &config.google {
+        Some(google) => Some(Google::new(
+            google.client_id.clone(),
+            google.client_secret.clone(),
+            google.domain.clone(),
+        )?),
+        None => {
+            info!("GOOGLE_CLIENT_ID isn't set, so the !google commands are disabled");
+            None
+        }
+    };
+    client.add_event_handler_context(google);
     client.add_event_handler(on_message);
 
     info!(
@@ -254,6 +277,7 @@ async fn on_message(
     client: Client,
     Ctx(db): Ctx<Db>,
     Ctx(github): Ctx<Option<GitHub>>,
+    Ctx(google): Ctx<Option<Google>>,
 ) {
     if room.state() != RoomState::Joined || Some(event.sender.as_ref()) == client.user_id() {
         return;
@@ -269,6 +293,7 @@ async fn on_message(
         body,
         db,
         github,
+        google,
     })
     .await
     {

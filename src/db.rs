@@ -20,6 +20,11 @@ const MIGRATIONS: &[&str] = &[
         access_token TEXT NOT NULL,
         linked_at INTEGER NOT NULL
     )",
+    "CREATE TABLE google_accounts (
+        user_id TEXT PRIMARY KEY NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        linked_at INTEGER NOT NULL
+    )",
 ];
 
 /// The bot's own data, separate from the SDK's key store. Users are keyed by
@@ -146,6 +151,41 @@ impl Db {
         )?;
         Ok(deleted == 1)
     }
+
+    /// The user's verified Google Workspace email address, if they've signed
+    /// in with Google.
+    pub fn google_email(&self, user_id: &UserId) -> anyhow::Result<Option<String>> {
+        let email = self
+            .connection()
+            .query_row(
+                "SELECT email FROM google_accounts WHERE user_id = ?1",
+                params![user_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(email)
+    }
+
+    /// Records the user's verified email address, replacing any earlier one.
+    /// The user must be registered.
+    pub fn link_google(&self, user_id: &UserId, email: &str) -> anyhow::Result<()> {
+        let now: i64 = MilliSecondsSinceUnixEpoch::now().get().into();
+        self.connection().execute(
+            "INSERT INTO google_accounts (user_id, email, linked_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (user_id) DO UPDATE SET email = ?2, linked_at = ?3",
+            params![user_id.as_str(), email, now],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false if the user hadn't signed in with Google.
+    pub fn unlink_google(&self, user_id: &UserId) -> anyhow::Result<bool> {
+        let deleted = self.connection().execute(
+            "DELETE FROM google_accounts WHERE user_id = ?1",
+            params![user_id.as_str()],
+        )?;
+        Ok(deleted == 1)
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +234,23 @@ mod tests {
 
         db.unregister_user(alice).unwrap();
         assert!(db.github_account(alice).unwrap().is_none());
+    }
+
+    #[test]
+    fn google_accounts_are_deleted_with_the_user() {
+        let db = Db::open_in_memory().unwrap();
+        let alice = user_id!("@alice:example.org");
+
+        assert!(
+            db.link_google(alice, "alice@example.org").is_err(),
+            "unregistered users can't link"
+        );
+        db.register_user(alice).unwrap();
+        db.link_google(alice, "alice@example.org").unwrap();
+        assert_eq!(db.google_email(alice).unwrap().as_deref(), Some("alice@example.org"));
+
+        db.unregister_user(alice).unwrap();
+        assert!(db.google_email(alice).unwrap().is_none());
     }
 
     #[test]

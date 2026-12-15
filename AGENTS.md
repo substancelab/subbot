@@ -18,6 +18,7 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `MATRIX_RECOVERY_KEY`: the account's recovery key. Needed only to restore the bot's cross-signing identity on a new device.
 - `SUBBOT_DATA_DIR`: where the session and key store live. Defaults to `data/`.
 - `GITHUB_CLIENT_ID`: the client ID of the GitHub OAuth App that `!github` uses. The app must have "Enable Device Flow" switched on. No client secret is needed. If this isn't set, the `!github` commands are disabled.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN`: a Google OAuth client of type "TVs and Limited Input devices", and the Workspace domain allowed to sign in. Set all three or none; a partial set stops the bot at startup. If none are set, the `!google` commands are disabled.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
 ## Development
@@ -68,6 +69,19 @@ Element encrypts DMs by default and only sends message keys to devices that thei
 - **Search queries.** They use `@me` rather than the stored login, so a renamed GitHub account keeps working.
 - **Rejected tokens.** If GitHub rejects a token (HTTP 401, surfaced as `TokenRevoked`), the bot unlinks the account and asks the user to log in again.
 - **DMs only.** `!github` only works in rooms with at most two members (joined or invited), because the login code and the private repo data are meant for the sender alone.
+
+### Google
+
+`src/google.rs` and `src/commands/google.rs` implement `!google login`, which proves a user's work email address. Features that look people up in company tools by email (e.g. Float) should get the address with `db.google_email(user_id)`, and nothing else. Email addresses users type in themselves are unverified.
+
+- **Device flow.** This is the same flow as GitHub's, with Google's differences:
+  - Polling needs the client secret.
+  - "Still waiting" comes back as HTTP 428 or 403, so the token response body is parsed whatever the status.
+  - The response field is `verification_url`, not `verification_uri`.
+- **What's checked.** After approval, the bot reads `email`, `email_verified` and `hd` (the hosted domain) from the userinfo endpoint. It only accepts verified addresses whose `hd` matches `GOOGLE_WORKSPACE_DOMAIN`.
+- **No tokens kept.** The token is revoked right after the userinfo call, which also revokes the refresh token Google always issues for devices. Only the lower-cased email is stored, in `google_accounts`.
+
+Command helpers shared by all commands: `message.reply(text)` and `message.is_private()`. `is_private()` is true for rooms with at most two members (joined or invited).
 
 ### Sync and dispatch
 

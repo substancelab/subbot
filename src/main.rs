@@ -2,6 +2,7 @@ mod bot;
 mod commands;
 mod db;
 mod github;
+mod google;
 
 use std::{env, path::PathBuf};
 
@@ -43,7 +44,27 @@ async fn main() -> anyhow::Result<()> {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| format!("subbot ({})", gethostname::gethostname().to_string_lossy())),
         github_client_id: env::var("GITHUB_CLIENT_ID").ok().filter(|id| !id.is_empty()),
+        google: google_config()?,
     };
 
     bot::run(config).await
+}
+
+/// Google sign-in needs all three variables, or none to leave it disabled.
+fn google_config() -> anyhow::Result<Option<bot::GoogleConfig>> {
+    let names = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_WORKSPACE_DOMAIN"];
+    let values = names.map(|name| env::var(name).ok().filter(|value| !value.is_empty()));
+
+    match values {
+        [Some(client_id), Some(client_secret), Some(domain)] => Ok(Some(bot::GoogleConfig {
+            client_id,
+            client_secret,
+            domain,
+        })),
+        [None, None, None] => Ok(None),
+        _ => bail!(
+            "Set all of {} to enable Google sign-in, or none of them",
+            names.join(", ")
+        ),
+    }
 }

@@ -12,6 +12,7 @@ A Matrix bot that answers chat commands in rooms and direct messages, including 
 | `!register` | Registers you with the bot so it can store data about you |
 | `!unregister` | Unregisters you and deletes everything the bot has stored about you |
 | `!github …` | Shows your GitHub pull requests, reviews and assignments, see below |
+| `!google …` | Signs you in with your Google Workspace account, see below |
 
 ## GitHub
 
@@ -45,6 +46,25 @@ Lists show the 20 most recently updated items, with links to GitHub, and skip ar
 - **Your token.** The bot stores your token linked to your Matrix ID and uses it only for your own commands. `!github logout` and `!unregister` delete it.
 - **Revoking access.** To also revoke the bot's access on GitHub, go to <https://github.com/settings/applications> and revoke subbot. If you revoke there first, the bot notices the next time you use a command and unlinks you.
 
+## Google
+
+Signing in with your company Google Workspace account proves your work email address to the bot. Upcoming features, such as showing your schedule, use that email to look you up in other company tools.
+
+1. Start a direct message with `@subbot:matrix.org` and send `!register`, if you haven't already.
+2. Send `!google login`. The bot replies with a code.
+3. Go to <https://www.google.com/device>, enter the code and sign in with your work account.
+4. The bot confirms in the DM once you're signed in.
+
+| Command | What it does |
+|---|---|
+| `!google` | Shows which email address you're signed in with, and lists the commands |
+| `!google login` | Signs you in with your Google Workspace account |
+| `!google logout` | Makes the bot forget your email address |
+
+- **What the bot gets.** It only asks Google for your email address, and only accepts accounts in the company's Workspace domain. It stores the address, revokes its Google access straight away, and keeps no Google token.
+- **DMs only.** The Google commands only work in a DM. Otherwise someone else in the room could enter your code with their own account.
+- **Deleting it.** `!google logout` and `!unregister` delete the stored address.
+
 ## Running the bot
 
 ```bash
@@ -59,6 +79,7 @@ It needs Rust (see `.tool-versions`). Set these environment variables, for examp
 | `MATRIX_USERNAME`, `MATRIX_PASSWORD` | The bot's account |
 | `MATRIX_RECOVERY_KEY` | The account's recovery key, needed for encrypted rooms on a new device |
 | `GITHUB_CLIENT_ID` | Enables the `!github` commands, see below |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` | Enable the `!google` commands, see below. Set all three or none. |
 
 The bot keeps its login, encryption keys and database in `data/`. Keep that folder private: it contains access tokens.
 
@@ -69,3 +90,12 @@ The bot keeps its login, encryption keys and database in `data/`. Keep that fold
 3. Set `GITHUB_CLIENT_ID` to the app's client ID and restart the bot. No client secret is needed.
 
 Without `GITHUB_CLIENT_ID`, the bot runs normally and replies to `!github` that GitHub isn't set up.
+
+### Setting up Google sign-in
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create or pick a project that belongs to your Workspace organization.
+2. Under **Google Auth Platform → Branding/Audience**, set up the consent screen with the user type **Internal**. Then only your Workspace accounts can sign in, and Google doesn't need to review the app.
+3. Under **Clients**, create an OAuth client of type **TVs and Limited Input devices**.
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to the client's ID and secret, set `GOOGLE_WORKSPACE_DOMAIN` to your domain (e.g. `substancelab.com`), and restart the bot.
+
+The bot also checks the domain itself, so a personal Google account is rejected even if the consent screen allows it.
