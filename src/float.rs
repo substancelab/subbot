@@ -17,13 +17,6 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 const API: &str = "https://api.float.com/v3";
 
-/// Float plus the time zone that decides what "today" is.
-#[derive(Clone)]
-pub struct Schedule {
-    pub float: Float,
-    pub time_zone: jiff::tz::TimeZone,
-}
-
 #[derive(Clone)]
 pub struct Float {
     http: reqwest::Client,

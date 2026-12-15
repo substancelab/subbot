@@ -1,4 +1,5 @@
 mod bot;
+mod calendar;
 mod commands;
 mod db;
 mod float;
@@ -47,6 +48,10 @@ async fn main() -> anyhow::Result<()> {
         github_client_id: env::var("GITHUB_CLIENT_ID").ok().filter(|id| !id.is_empty()),
         google: google_config()?,
         float: float_config()?,
+        calendar_key_file: env::var("GOOGLE_SERVICE_ACCOUNT_KEY_FILE")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from),
         time_zone: env::var("SUBBOT_TIMEZONE")
             .ok()
             .filter(|zone| !zone.is_empty())
@@ -76,7 +81,7 @@ fn google_config() -> anyhow::Result<Option<bot::GoogleConfig>> {
 }
 
 /// Float needs an API token and a contact email for its required User-Agent,
-/// or neither to leave `!schedule` disabled.
+/// or neither to leave Float projects out of `!today`.
 fn float_config() -> anyhow::Result<Option<bot::FloatConfig>> {
     let names = ["FLOAT_API_TOKEN", "FLOAT_CONTACT_EMAIL"];
     let values = names.map(|name| env::var(name).ok().filter(|value| !value.is_empty()));
@@ -84,6 +89,9 @@ fn float_config() -> anyhow::Result<Option<bot::FloatConfig>> {
     match values {
         [Some(token), Some(contact_email)] => Ok(Some(bot::FloatConfig { token, contact_email })),
         [None, None] => Ok(None),
-        _ => bail!("Set both {} to enable !schedule, or neither", names.join(" and ")),
+        _ => bail!(
+            "Set both {} to show Float projects in !today, or neither",
+            names.join(" and ")
+        ),
     }
 }

@@ -19,8 +19,9 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `SUBBOT_DATA_DIR`: where the session and key store live. Defaults to `data/`.
 - `GITHUB_CLIENT_ID`: the client ID of the GitHub OAuth App that `!github` uses. The app must have "Enable Device Flow" switched on. No client secret is needed. If this isn't set, the `!github` commands are disabled.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN`: a Google OAuth client of type "TVs and Limited Input devices", and the Workspace domain allowed to sign in. Set all three or none; a partial set stops the bot at startup. If none are set, the `!google` commands are disabled.
-- `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL`: a Float API token, and the contact email Float requires in the User-Agent. Set both or neither; without them, `!schedule` is disabled.
-- `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!schedule`. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
+- `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL`: a Float API token, and the contact email Float requires in the User-Agent. Set both or neither; without them, `!today` leaves out Float projects.
+- `GOOGLE_SERVICE_ACCOUNT_KEY_FILE`: path to a Google service account JSON key with domain-wide delegation for `calendar.readonly`. Without it, `!today` leaves out calendar events. Real keys belong outside the repo or in the gitignored `secrets/`.
+- `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!today`. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
 ## Development
@@ -54,7 +55,7 @@ Element encrypts DMs by default and only sends message keys to devices that thei
 
 ### Database
 
-`src/db.rs` holds the bot's own data in `data/subbot.db` (SQLite, through the same `rusqlite` version `matrix-sdk` uses, so only one SQLite is linked). Handlers reach it through `message.db`.
+`src/db.rs` holds the bot's own data in `data/subbot.db` (SQLite, through the same `rusqlite` version `matrix-sdk` uses, so only one SQLite is linked). Handlers reach it through `message.db`. All integrations are built once in `bot::services` (before login, so configuration errors show up immediately) and handed to the message handler as a single `Services` context.
 
 - **Keys.** Users are keyed by their Matrix user ID (`event.sender`). Never use display names, which anyone can set to anything.
 - **User data.** `!unregister` deletes the user's row, and it must delete everything stored about them. Foreign keys are switched on, so any new table holding per-user data needs `user_id TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE`.
@@ -87,13 +88,26 @@ Command helpers shared by all commands: `message.reply(text)` and `message.is_pr
 
 ### Float
 
-`src/float.rs` is a read-only Float client. `src/commands/schedule.rs` implements `!schedule`.
+`src/float.rs` is a read-only Float client, used by `!today` (`src/commands/today.rs`).
 
 - **One token reads everything.** Float's API token reads the whole account. So the bot only ever looks up the person whose email the user proved with `!google login` (`db.google_email`). Never let users name another person or type in an email address.
 - **Allocations.** Float's API calls them tasks. `/tasks` is filtered by `people_id` and the date, with `expand=task_days`. A task counts for today only if `task_days` contains today. That list accounts for repeats, weekends, holidays and availability. Draft (status 0) and canceled (4) allocations are skipped.
 - **Time off.** `/timeoffs` can't be filtered by person, so the bot fetches everyone's time off for the day and keeps the entries whose `people_ids` include the user. Declined entries (status -1) are skipped. Repeating time off is only matched against its first occurrence's date range.
 - **Project names.** Project and client names come from `/projects/{id}` and `/clients/{id}`, cached per request.
-- **Rate limit.** Float allows 200 GET requests a minute for the whole company, and `!schedule` makes roughly 3 + 2 per project.
+- **Rate limit.** Float allows 200 GET requests a minute for the whole company, and `!today` makes roughly 3 + 2 per project.
+
+### Google Calendar
+
+`src/calendar.rs` reads calendars for `!today` through a service account with domain-wide delegation.
+
+- **Signing in as the user.** For each request, it signs a JWT with the service account's key: RS256, `sub` set to the user's verified email, scope `calendar.readonly`. It exchanges that for a one-hour token, then calls `events.list` on the user's `primary` calendar for today in `SUBBOT_TIMEZONE`, with `singleEvents=true` so recurring events come back as individual occurrences.
+- **Same rule as Float.** The key reads every calendar in the domain, so only ever pass `db.google_email(sender)` as the user.
+- **What's skipped.** Canceled events, events the user declined, and `workingLocation` markers.
+- **Signing backend.** `jsonwebtoken` uses the `aws_lc_rs` backend, the same crypto library rustls already pulls in. The test in `calendar.rs` signs with `tests/fixtures/service-account.json`, a throwaway key that exists only for tests, so a broken backend setup fails the tests rather than production.
+
+### Today
+
+`src/commands/today.rs` fetches the calendar section and the Float section concurrently. Each one is left out when its integration isn't configured, and if one fails, it shows an error line without hiding the other.
 
 ### Sync and dispatch
 

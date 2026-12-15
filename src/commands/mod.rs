@@ -3,7 +3,7 @@ mod github;
 mod google;
 mod ping;
 mod register;
-mod schedule;
+mod today;
 mod unregister;
 mod volunteer;
 
@@ -15,7 +15,22 @@ use matrix_sdk::{
 };
 use tracing::info;
 
-use crate::{db::Db, float::Schedule, github::GitHub, google::Google};
+use jiff::tz::TimeZone;
+
+use crate::{calendar::Calendar, db::Db, float::Float, github::GitHub, google::Google};
+
+/// The bot's integrations, shared by all messages. The optional ones are
+/// `None` when they aren't configured.
+#[derive(Clone)]
+pub struct Services {
+    pub db: Db,
+    pub github: Option<GitHub>,
+    pub google: Option<Google>,
+    pub float: Option<Float>,
+    pub calendar: Option<Calendar>,
+    /// Decides what "today" is.
+    pub time_zone: TimeZone,
+}
 
 /// A text message that may contain a command, along with the room it was sent
 /// in. Encrypted messages arrive here already decrypted.
@@ -28,8 +43,9 @@ pub struct Message {
     pub github: Option<GitHub>,
     /// `None` when Google sign-in isn't configured.
     pub google: Option<Google>,
-    /// `None` when Float isn't configured.
-    pub schedule: Option<Schedule>,
+    pub float: Option<Float>,
+    pub calendar: Option<Calendar>,
+    pub time_zone: TimeZone,
 }
 
 impl Message {
@@ -85,8 +101,8 @@ pub static COMMANDS: &[Command] = &[
         handler: |message| Box::pin(register::handle(message)),
     },
     Command {
-        trigger: "!schedule",
-        handler: |message| Box::pin(schedule::handle(message)),
+        trigger: "!today",
+        handler: |message| Box::pin(today::handle(message)),
     },
     Command {
         trigger: "!unregister",

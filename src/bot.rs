@@ -19,9 +19,10 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
 use crate::{
-    commands::{self, Message},
+    calendar::Calendar,
+    commands::{self, Message, Services},
     db::Db,
-    float::{Float, Schedule},
+    float::Float,
     github::GitHub,
     google::Google,
 };
@@ -40,9 +41,12 @@ pub struct Config {
     pub github_client_id: Option<String>,
     /// Without it, the `!google` commands are disabled.
     pub google: Option<GoogleConfig>,
-    /// Without it, `!schedule` is disabled.
+    /// Without it, `!today` leaves out Float projects.
     pub float: Option<FloatConfig>,
-    /// The IANA time zone that decides what "today" is for `!schedule`.
+    /// A Google service account JSON key with domain-wide delegation for
+    /// `calendar.readonly`. Without it, `!today` leaves out calendar events.
+    pub calendar_key_file: Option<PathBuf>,
+    /// The IANA time zone that decides what "today" is for `!today`.
     pub time_zone: String,
 }
 
@@ -71,6 +75,8 @@ struct StoredSession {
 }
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    // Before logging in, so configuration mistakes show up right away.
+    let services = services(&config)?;
     let client = login(&config).await?;
 
     if let Err(error) = update_device_name(&client, &config.device_name).await {
@@ -90,37 +96,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     setup_encryption(&client, &config).await?;
 
-    let db = Db::open(&config.data_dir.join("subbot.db"))?;
-    client.add_event_handler_context(db);
-    let github = config.github_client_id.clone().map(GitHub::new).transpose()?;
-    if github.is_none() {
-        info!("GITHUB_CLIENT_ID isn't set, so the !github commands are disabled");
-    }
-    client.add_event_handler_context(github);
-    let google = match &config.google {
-        Some(google) => Some(Google::new(
-            google.client_id.clone(),
-            google.client_secret.clone(),
-            google.domain.clone(),
-        )?),
-        None => {
-            info!("GOOGLE_CLIENT_ID isn't set, so the !google commands are disabled");
-            None
-        }
-    };
-    client.add_event_handler_context(google);
-    let schedule = match &config.float {
-        Some(float) => Some(Schedule {
-            float: Float::new(float.token.clone(), &float.contact_email)?,
-            time_zone: jiff::tz::TimeZone::get(&config.time_zone)
-                .with_context(|| format!("Unknown time zone {}", config.time_zone))?,
-        }),
-        None => {
-            info!("FLOAT_API_TOKEN isn't set, so !schedule is disabled");
-            None
-        }
-    };
-    client.add_event_handler_context(schedule);
+    client.add_event_handler_context(services);
     client.add_event_handler(on_message);
 
     info!(
@@ -141,6 +117,52 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
+}
+
+/// Sets up the integrations from the config, logging which are disabled.
+fn services(config: &Config) -> anyhow::Result<Services> {
+    let github = config.github_client_id.clone().map(GitHub::new).transpose()?;
+    if github.is_none() {
+        info!("GITHUB_CLIENT_ID isn't set, so the !github commands are disabled");
+    }
+
+    let google = match &config.google {
+        Some(google) => Some(Google::new(
+            google.client_id.clone(),
+            google.client_secret.clone(),
+            google.domain.clone(),
+        )?),
+        None => {
+            info!("GOOGLE_CLIENT_ID isn't set, so the !google commands are disabled");
+            None
+        }
+    };
+
+    let float = match &config.float {
+        Some(float) => Some(Float::new(float.token.clone(), &float.contact_email)?),
+        None => {
+            info!("FLOAT_API_TOKEN isn't set, so !today leaves out Float projects");
+            None
+        }
+    };
+
+    let calendar = match &config.calendar_key_file {
+        Some(path) => Some(Calendar::from_key_file(path)?),
+        None => {
+            info!("GOOGLE_SERVICE_ACCOUNT_KEY_FILE isn't set, so !today leaves out calendar events");
+            None
+        }
+    };
+
+    Ok(Services {
+        db: Db::open(&config.data_dir.join("subbot.db"))?,
+        github,
+        google,
+        float,
+        calendar,
+        time_zone: jiff::tz::TimeZone::get(&config.time_zone)
+            .with_context(|| format!("Unknown time zone {}", config.time_zone))?,
+    })
 }
 
 async fn login(config: &Config) -> anyhow::Result<Client> {
@@ -296,15 +318,7 @@ async fn on_invite(event: StrippedRoomMemberEvent, client: Client, room: Room) {
     });
 }
 
-async fn on_message(
-    event: OriginalSyncRoomMessageEvent,
-    room: Room,
-    client: Client,
-    Ctx(db): Ctx<Db>,
-    Ctx(github): Ctx<Option<GitHub>>,
-    Ctx(google): Ctx<Option<Google>>,
-    Ctx(schedule): Ctx<Option<Schedule>>,
-) {
+async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Client, Ctx(services): Ctx<Services>) {
     if room.state() != RoomState::Joined || Some(event.sender.as_ref()) == client.user_id() {
         return;
     }
@@ -317,10 +331,12 @@ async fn on_message(
         room,
         event,
         body,
-        db,
-        github,
-        google,
-        schedule,
+        db: services.db,
+        github: services.github,
+        google: services.google,
+        float: services.float,
+        calendar: services.calendar,
+        time_zone: services.time_zone,
     })
     .await
     {

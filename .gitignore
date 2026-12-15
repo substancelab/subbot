@@ -1,3 +1,4 @@
 mise.local.toml
 /target
 /data
+/secrets
