@@ -17,6 +17,7 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `MATRIX_USERNAME`, `MATRIX_PASSWORD`: required, used only for the first login.
 - `MATRIX_RECOVERY_KEY`: the account's recovery key. Needed only to restore the bot's cross-signing identity on a new device.
 - `SUBBOT_DATA_DIR`: where the session and key store live. Defaults to `data/`.
+- `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
 ## Development
 

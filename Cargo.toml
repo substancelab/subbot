@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+gethostname = "1.1.0"
 matrix-sdk = "0.20.0"
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }

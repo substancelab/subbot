@@ -36,6 +36,10 @@ async fn main() -> anyhow::Result<()> {
         password: env::var("MATRIX_PASSWORD").context("Set MATRIX_USERNAME and MATRIX_PASSWORD")?,
         recovery_key: env::var("MATRIX_RECOVERY_KEY").ok().filter(|key| !key.is_empty()),
         data_dir: env::var("SUBBOT_DATA_DIR").map_or_else(|_| PathBuf::from("data"), PathBuf::from),
+        device_name: env::var("SUBBOT_DEVICE_NAME")
+            .ok()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| format!("subbot ({})", gethostname::gethostname().to_string_lossy())),
     };
 
     bot::run(config).await

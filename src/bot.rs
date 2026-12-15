@@ -25,6 +25,9 @@ pub struct Config {
     pub password: String,
     pub recovery_key: Option<String>,
     pub data_dir: PathBuf,
+    /// The device's display name, shown in clients' session lists. Defaults to
+    /// "subbot (<hostname>)" so runs on different machines can be told apart.
+    pub device_name: String,
 }
 
 /// What we persist between runs so the bot keeps the same device, and with it
@@ -37,6 +40,10 @@ struct StoredSession {
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let client = login(&config).await?;
+
+    if let Err(error) = update_device_name(&client, &config.device_name).await {
+        warn!("Couldn't update the device name: {error:#}");
+    }
 
     // Join rooms we're invited to, including DMs. Registered before the first
     // sync so invites that arrived while the bot was offline are handled too.
@@ -122,7 +129,7 @@ async fn login(config: &Config) -> anyhow::Result<Client> {
             client
                 .matrix_auth()
                 .login_username(&config.username, &config.password)
-                .initial_device_display_name("subbot")
+                .initial_device_display_name(&config.device_name)
                 .await
                 .context("Login failed")?;
 
@@ -177,6 +184,22 @@ async fn setup_encryption(client: &Client, config: &Config) -> anyhow::Result<()
         );
     }
 
+    Ok(())
+}
+
+/// Renames this device if its display name differs from the configured one,
+/// e.g. for a session that was created before the name changed.
+async fn update_device_name(client: &Client, name: &str) -> anyhow::Result<()> {
+    let device_id = client.device_id().context("Missing device ID")?;
+    let devices = client.devices().await?.devices;
+    let current = devices.iter().find(|device| device.device_id == device_id);
+
+    if current.and_then(|device| device.display_name.as_deref()) != Some(name) {
+        client.rename_device(device_id, name).await?;
+        info!("Renamed device {device_id} to \"{name}\"");
+    }
+
+    info!("Running as device {device_id} (\"{name}\")");
     Ok(())
 }
 
