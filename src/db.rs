@@ -25,6 +25,11 @@ const MIGRATIONS: &[&str] = &[
         email TEXT NOT NULL,
         linked_at INTEGER NOT NULL
     )",
+    "CREATE TABLE morning_greetings (
+        user_id TEXT PRIMARY KEY NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+        room_id TEXT NOT NULL,
+        last_greeted TEXT NOT NULL
+    )",
 ];
 
 /// The bot's own data, separate from the SDK's key store. Users are keyed by
@@ -186,6 +191,57 @@ impl Db {
         )?;
         Ok(deleted == 1)
     }
+
+    /// Turns on morning greetings, sent to `room_id`. `today` (YYYY-MM-DD)
+    /// counts as already greeted, so the first greeting comes the next day.
+    pub fn enable_morning_greetings(&self, user_id: &UserId, room_id: &str, today: &str) -> anyhow::Result<()> {
+        self.connection().execute(
+            "INSERT INTO morning_greetings (user_id, room_id, last_greeted) VALUES (?1, ?2, ?3)
+             ON CONFLICT (user_id) DO UPDATE SET room_id = ?2, last_greeted = ?3",
+            params![user_id.as_str(), room_id, today],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false if they weren't on.
+    pub fn disable_morning_greetings(&self, user_id: &UserId) -> anyhow::Result<bool> {
+        let deleted = self.connection().execute(
+            "DELETE FROM morning_greetings WHERE user_id = ?1",
+            params![user_id.as_str()],
+        )?;
+        Ok(deleted == 1)
+    }
+
+    /// The room morning greetings go to, if they're on.
+    pub fn morning_greeting_room(&self, user_id: &UserId) -> anyhow::Result<Option<String>> {
+        let room_id = self
+            .connection()
+            .query_row(
+                "SELECT room_id FROM morning_greetings WHERE user_id = ?1",
+                params![user_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(room_id)
+    }
+
+    /// Marks the user as greeted on `today` (YYYY-MM-DD) and returns the room
+    /// to greet them in, or `None` if greetings are off or they've already
+    /// been greeted today. Checking and marking is one statement, so only one
+    /// of several simultaneous triggers wins.
+    pub fn claim_morning_greeting(&self, user_id: &UserId, today: &str) -> anyhow::Result<Option<String>> {
+        let room_id = self
+            .connection()
+            .query_row(
+                "UPDATE morning_greetings SET last_greeted = ?2
+                 WHERE user_id = ?1 AND last_greeted < ?2
+                 RETURNING room_id",
+                params![user_id.as_str(), today],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(room_id)
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +307,44 @@ mod tests {
 
         db.unregister_user(alice).unwrap();
         assert!(db.google_email(alice).unwrap().is_none());
+    }
+
+    #[test]
+    fn morning_greetings_are_claimed_once_a_day() {
+        let db = Db::open_in_memory().unwrap();
+        let alice = user_id!("@alice:example.org");
+        db.register_user(alice).unwrap();
+
+        assert_eq!(
+            db.claim_morning_greeting(alice, "2026-12-16").unwrap(),
+            None,
+            "off by default"
+        );
+
+        db.enable_morning_greetings(alice, "!dm:example.org", "2026-12-15")
+            .unwrap();
+        assert_eq!(
+            db.claim_morning_greeting(alice, "2026-12-15").unwrap(),
+            None,
+            "not on the day it's turned on"
+        );
+        assert_eq!(
+            db.claim_morning_greeting(alice, "2026-12-16").unwrap().as_deref(),
+            Some("!dm:example.org")
+        );
+        assert_eq!(
+            db.claim_morning_greeting(alice, "2026-12-16").unwrap(),
+            None,
+            "once a day"
+        );
+
+        assert!(db.disable_morning_greetings(alice).unwrap());
+        assert_eq!(db.claim_morning_greeting(alice, "2026-12-17").unwrap(), None);
+
+        db.enable_morning_greetings(alice, "!dm:example.org", "2026-12-17")
+            .unwrap();
+        db.unregister_user(alice).unwrap();
+        assert_eq!(db.morning_greeting_room(alice).unwrap(), None, "deleted with the user");
     }
 
     #[test]

@@ -14,6 +14,7 @@ A Matrix bot that answers chat commands in rooms and direct messages, including 
 | `!github …` | Shows your GitHub pull requests, reviews and assignments, see below |
 | `!google …` | Signs you in with your Google Workspace account, see below |
 | `!today` | Shows today's calendar events and Float projects, see below |
+| `!morning on\|off` | Sends you `!today` when you first show up on a weekday, see below |
 
 ## GitHub
 
@@ -95,6 +96,14 @@ Total: 5.5 h
 - **Email has to match.** If the bot can't find your Float profile, check that it uses the same email address as your Google account.
 - **DMs only.** `!today` only works in a DM, because it shows meeting titles and client names.
 
+### Morning greeting
+
+Send `!morning on` in your DM with the bot, and it greets you there with your day the first time it sees you on a weekday. `!morning off` stops it, and `!morning` shows whether it's on.
+
+- **What counts as showing up.** Sending a message or reading one (a read receipt) in any room the bot is in. Matrix.org doesn't share online status, so this is the closest signal there is. If you've hidden read receipts in your client, only messages count.
+- **Once a day.** The first greeting comes the day after you turn it on. If you first show up after noon, it says "Good afternoon" instead.
+- **Same requirements as `!today`.** You need to be signed in with `!google login`. If you leave the DM, the greeting turns itself off.
+
 ## Running the bot
 
 ```bash
@@ -113,7 +122,7 @@ It needs Rust (see `.tool-versions`). Set these environment variables, for examp
 | `GITHUB_CLIENT_ID` | Enables the `!github` commands, see below |
 | `GOOGLE_SERVICE_ACCOUNT_KEY` or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | A Google service account's JSON key, inline (as JSON or base64-encoded JSON) or as a file path, so `!today` can show calendar events, see below |
 | `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL` | Let `!today` show Float projects, see below. Set both or neither. |
-| `SUBBOT_TIMEZONE` | The time zone that decides what "today" is for `!today`. Defaults to `Europe/Copenhagen`. |
+| `SUBBOT_TIMEZONE` | The time zone that decides what "today" is for `!today` and the morning greeting. Defaults to `Europe/Copenhagen`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` | Enable the `!google` commands, see below. Set all three or none. |
 
 The bot keeps its login, encryption keys and database in `data/`. Keep that folder private: it contains access tokens.

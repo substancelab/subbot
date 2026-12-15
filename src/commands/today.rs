@@ -2,7 +2,7 @@ use jiff::{Timestamp, civil::Date};
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
 use tracing::warn;
 
-use super::{Message, escape_html};
+use super::{Message, Services, escape_html};
 use crate::{
     calendar::Event,
     float::{Allocation, Day},
@@ -29,12 +29,24 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
             .await;
     };
 
-    let today = Timestamp::now().to_zoned_datetime(message.time_zone.clone()).date();
+    let (plain, html) = summary(&message.services, &email).await;
+    message
+        .room
+        .send(RoomMessageEventContent::notice_html(plain, html))
+        .await?;
+    Ok(())
+}
+
+/// Today's calendar events and Float projects for the person with this
+/// verified email address, as plain text and HTML. Used by `!today` and the
+/// morning greeting.
+pub async fn summary(services: &Services, email: &str) -> (String, String) {
+    let today = Timestamp::now().to_zoned_datetime(services.time_zone.clone()).date();
 
     // Fetch both at once; a failure in one shouldn't hide the other.
     let (events, day) = tokio::join!(
-        calendar_section(&message, &email, today),
-        float_section(&message, &email, today)
+        calendar_section(services, email, today),
+        float_section(services, email, today)
     );
 
     let mut plain = format!("Today, {}", today.strftime("%A %-d %B"));
@@ -43,12 +55,7 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
         plain.push_str(&format!("\n\n{}", section.plain));
         html.push_str(&section.html);
     }
-
-    message
-        .room
-        .send(RoomMessageEventContent::notice_html(plain, html))
-        .await?;
-    Ok(())
+    (plain, html)
 }
 
 /// A titled part of the reply.
@@ -88,9 +95,9 @@ impl Section {
     }
 }
 
-async fn calendar_section(message: &Message, email: &str, today: Date) -> Option<Section> {
-    let calendar = message.calendar.as_ref()?;
-    Some(match calendar.events(email, today, &message.time_zone).await {
+async fn calendar_section(services: &Services, email: &str, today: Date) -> Option<Section> {
+    let calendar = services.calendar.as_ref()?;
+    Some(match calendar.events(email, today, &services.time_zone).await {
         Ok(events) => format_events(&events),
         Err(error) => {
             warn!("Couldn't read the calendar of {email}: {error:#}");
@@ -99,8 +106,8 @@ async fn calendar_section(message: &Message, email: &str, today: Date) -> Option
     })
 }
 
-async fn float_section(message: &Message, email: &str, today: Date) -> Option<Section> {
-    let float = message.float.as_ref()?;
+async fn float_section(services: &Services, email: &str, today: Date) -> Option<Section> {
+    let float = services.float.as_ref()?;
     let result: anyhow::Result<Option<Day>> = async {
         match float.person_by_email(email).await? {
             Some(person) => Ok(Some(float.day(&person, today).await?)),

@@ -1,6 +1,7 @@
 mod echo;
 mod github;
 mod google;
+pub mod morning;
 mod ping;
 mod register;
 mod today;
@@ -38,14 +39,16 @@ pub struct Message {
     pub room: Room,
     pub event: OriginalSyncRoomMessageEvent,
     pub body: String,
-    pub db: Db,
-    /// `None` when `GITHUB_CLIENT_ID` isn't set.
-    pub github: Option<GitHub>,
-    /// `None` when Google sign-in isn't configured.
-    pub google: Option<Google>,
-    pub float: Option<Float>,
-    pub calendar: Option<Calendar>,
-    pub time_zone: TimeZone,
+    pub services: Services,
+}
+
+/// So handlers can write `message.db` instead of `message.services.db`.
+impl std::ops::Deref for Message {
+    type Target = Services;
+
+    fn deref(&self) -> &Services {
+        &self.services
+    }
 }
 
 impl Message {
@@ -91,6 +94,10 @@ pub static COMMANDS: &[Command] = &[
     Command {
         trigger: "!google",
         handler: |message| Box::pin(google::handle(message)),
+    },
+    Command {
+        trigger: "!morning",
+        handler: |message| Box::pin(morning::handle(message)),
     },
     Command {
         trigger: "!ping",

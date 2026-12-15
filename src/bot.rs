@@ -9,9 +9,13 @@ use matrix_sdk::{
     event_handler::Ctx,
     ruma::{
         api::error::ErrorKind,
-        events::room::{
-            member::StrippedRoomMemberEvent,
-            message::{MessageType, OriginalSyncRoomMessageEvent},
+        events::{
+            SyncEphemeralRoomEvent,
+            receipt::ReceiptEventContent,
+            room::{
+                member::StrippedRoomMemberEvent,
+                message::{MessageType, OriginalSyncRoomMessageEvent},
+            },
         },
     },
 };
@@ -20,7 +24,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     calendar::Calendar,
-    commands::{self, Message, Services},
+    commands::{self, Message, Services, morning},
     db::Db,
     float::Float,
     github::GitHub,
@@ -103,6 +107,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     client.add_event_handler_context(services);
     client.add_event_handler(on_message);
+    client.add_event_handler(on_receipt);
 
     info!(
         "Logged in as {}, listening for commands",
@@ -331,6 +336,12 @@ async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Cli
     if room.state() != RoomState::Joined || Some(event.sender.as_ref()) == client.user_id() {
         return;
     }
+
+    // Any message counts as showing up, not just commands.
+    let sender = event.sender.clone();
+    let greeting_services = services.clone();
+    tokio::spawn(async move { morning::on_activity(client, greeting_services, &sender).await });
+
     let MessageType::Text(text) = &event.content.msgtype else {
         return;
     };
@@ -340,15 +351,38 @@ async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Cli
         room,
         event,
         body,
-        db: services.db,
-        github: services.github,
-        google: services.google,
-        float: services.float,
-        calendar: services.calendar,
-        time_zone: services.time_zone,
+        services,
     })
     .await
     {
         error!("Command failed: {error:#}");
+    }
+}
+
+/// Read receipts show someone is around even when they don't write anything.
+async fn on_receipt(
+    event: SyncEphemeralRoomEvent<ReceiptEventContent>,
+    room: Room,
+    client: Client,
+    Ctx(services): Ctx<Services>,
+) {
+    if room.state() != RoomState::Joined {
+        return;
+    }
+
+    let mut users: Vec<_> = event
+        .content
+        .values()
+        .flat_map(|receipts| receipts.values())
+        .flat_map(|users| users.keys())
+        .filter(|user_id| Some(user_id.as_ref()) != client.user_id())
+        .cloned()
+        .collect();
+    users.sort();
+    users.dedup();
+
+    for user_id in users {
+        let (client, services) = (client.clone(), services.clone());
+        tokio::spawn(async move { morning::on_activity(client, services, &user_id).await });
     }
 }

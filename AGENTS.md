@@ -21,7 +21,7 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN`: a Google OAuth client of type "TVs and Limited Input devices", and the Workspace domain allowed to sign in. Set all three or none; a partial set stops the bot at startup. If none are set, the `!google` commands are disabled.
 - `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL`: a Float API token, and the contact email Float requires in the User-Agent. Set both or neither; without them, `!today` leaves out Float projects.
 - `GOOGLE_SERVICE_ACCOUNT_KEY` (the JSON itself, or the JSON base64-encoded; production must use base64, because systemd environment files mangle multi-line values and backslashes) or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` (a path to it), not both: a Google service account key with domain-wide delegation for `calendar.readonly`. Without it, `!today` leaves out calendar events. Real key files belong outside the repo or in the gitignored `secrets/`.
-- `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!today`. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
+- `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!today` and the morning greeting. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
 ## Deployment
@@ -132,11 +132,18 @@ Command helpers shared by all commands: `message.reply(text)` and `message.is_pr
 
 `src/commands/today.rs` fetches the calendar section and the Float section concurrently. Each one is left out when its integration isn't configured, and if one fails, it shows an error line without hiding the other.
 
+### Morning greeting
+
+`src/commands/morning.rs` holds `!morning on|off` and `on_activity`, which sends `today::summary` to the DM where the user turned it on, the first time they show up on a weekday.
+
+- **Activity, not presence.** matrix.org has presence switched off, so "showing up" means any `m.room.message` (not just commands) or read receipt from the user in any room the bot is in. `bot::on_message` and `bot::on_receipt` spawn `on_activity` for each.
+- **Once a day.** `db.claim_morning_greeting` checks and updates `last_greeted` in one `UPDATE … RETURNING`, so simultaneous messages and receipts send one greeting. It runs on every message and receipt, so it must stay cheap. Turning greetings on sets `last_greeted` to today, so the first greeting comes the next day.
+
 ### Sync and dispatch
 
 - The invite handler is registered before the first sync, so invites that arrived while the bot was offline are still accepted. Joins are retried with backoff.
 - That first sync runs before the message handler is registered, so commands sent while the bot was offline are ignored.
-- `on_message` gets messages that the SDK has already decrypted. It ignores everything except `m.text` messages from other users, then calls `commands::dispatch`.
+- `on_message` gets messages that the SDK has already decrypted. It reports every message from other users to the morning greeting, then ignores everything except `m.text` messages and calls `commands::dispatch`.
 - If a command returns an error, it's logged and the bot carries on. Sync errors are retried every 5 seconds, except a rejected access token, which stops the bot.
 
 ### Commands
