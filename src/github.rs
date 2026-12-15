@@ -61,9 +61,15 @@ pub struct Issue {
     pub number: u64,
     pub title: String,
     pub html_url: String,
+    /// Only present on pull requests.
+    pull_request: Option<serde_json::Value>,
 }
 
 impl Issue {
+    pub fn is_pull_request(&self) -> bool {
+        self.pull_request.is_some()
+    }
+
     /// "owner/repo", taken from the web URL
     /// (`https://github.com/owner/repo/pull/1`).
     pub fn repository(&self) -> &str {
@@ -208,6 +214,7 @@ mod tests {
             number: 7,
             title: "Fix it".into(),
             html_url: "https://github.com/substancelab/subbot/pull/7".into(),
+            pull_request: None,
         };
         assert_eq!(issue.repository(), "substancelab/subbot");
     }

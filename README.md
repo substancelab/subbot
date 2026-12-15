@@ -11,7 +11,7 @@ A Matrix bot that answers chat commands in rooms and direct messages, including 
 | `!volunteer` | Picks a random member of the room |
 | `!register` | Registers you with the bot so it can store data about you |
 | `!unregister` | Unregisters you and deletes everything the bot has stored about you |
-| `!github …` | Shows your GitHub pull requests, reviews and issues, see below |
+| `!github …` | Shows your GitHub pull requests, reviews and assignments, see below |
 
 ## GitHub
 
@@ -33,10 +33,10 @@ Link your GitHub account, and the bot can list your pull requests and issues acr
 | `!github login` | Links your GitHub account |
 | `!github prs` | Your open pull requests |
 | `!github reviews` | Open pull requests waiting for your review |
-| `!github issues` | Open issues assigned to you |
+| `!github me` | Open issues and pull requests assigned to you |
 | `!github logout` | Unlinks your GitHub account and deletes your token |
 
-Lists show the 20 most recently updated items, with links to GitHub, and skip archived repositories.
+Lists show the 20 most recently updated items, with links to GitHub, and skip archived repositories. Each item is labelled `PR` or `Issue`.
 
 ### Access and privacy
 

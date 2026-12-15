@@ -9,7 +9,7 @@ const HELP: &str = "GitHub commands (in a direct message with me):
 !github logout - unlink it and forget the token
 !github prs - your open pull requests
 !github reviews - pull requests waiting for your review
-!github issues - open issues assigned to you";
+!github me - open issues and pull requests assigned to you";
 
 /// How many results the list commands show.
 const LIMIT: u8 = 20;
@@ -48,9 +48,16 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
             let query = "is:pr is:open archived:false review-requested:@me";
             search(&message, &github, query, "pull requests waiting for your review").await
         }
-        "issues" => {
-            let query = "is:issue is:open archived:false assignee:@me";
-            search(&message, &github, query, "open issues assigned to you").await
+        "me" => {
+            // Without an `is:issue` or `is:pr` qualifier, search returns both.
+            let query = "is:open archived:false assignee:@me";
+            search(
+                &message,
+                &github,
+                query,
+                "open issues and pull requests assigned to you",
+            )
+            .await
         }
         _ => status(&message).await,
     }
@@ -155,7 +162,8 @@ async fn search(message: &Message, github: &GitHub, query: &str, description: &s
     let mut plain = heading.clone();
     let mut html = format!("<p>{}</p><ul>", escape_html(&heading));
     for item in &results.items {
-        let reference = format!("{}#{}", item.repository(), item.number);
+        let kind = if item.is_pull_request() { "PR" } else { "Issue" };
+        let reference = format!("{kind} {}#{}", item.repository(), item.number);
         plain.push_str(&format!("\n- {reference} {} {}", item.title, item.html_url));
         html.push_str(&format!(
             r#"<li><a href="{}">{}</a> {}</li>"#,
