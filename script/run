@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the bot. Usage: script/run [-d] [homeserver_url]
+# Build and launch the bot. Usage: script/run [-d] [homeserver_url]
 # The homeserver URL defaults to $MATRIX_HOMESERVER_URL.
 set -euo pipefail
 
@@ -11,4 +11,4 @@ if [[ ${#args[@]} -eq 0 || ( ${#args[@]} -eq 1 && ${args[0]} == "-d" ) ]]; then
   args+=("$MATRIX_HOMESERVER_URL")
 fi
 
-exec bundle exec ruby bot.rb "${args[@]}"
+exec cargo run --release --quiet -- "${args[@]}"

@@ -2,7 +2,7 @@
 
 ## Overview
 
-A Matrix chat bot written in Ruby using the `matrix_sdk` gem. It connects to a Matrix homeserver, joins invited rooms, and responds to text commands.
+A Matrix chat bot written in Rust using [`matrix-sdk`](https://docs.rs/matrix-sdk). It connects to a Matrix homeserver, joins rooms and DMs it's invited to, and responds to text commands, including in end-to-end encrypted rooms.
 
 ## Running the bot
 
@@ -10,43 +10,58 @@ A Matrix chat bot written in Ruby using the `matrix_sdk` gem. It connects to a M
 script/run [-d] [homeserver_url]
 ```
 
-`script/run` changes to the repo root and runs `bundle exec ruby bot.rb`, passing its arguments through. If no homeserver URL is given, it uses `MATRIX_HOMESERVER_URL`. The bot is `@subbot:matrix.org`, whose client API is at `https://matrix-client.matrix.org`.
+`script/run` changes to the repo root and runs `cargo run --release`, passing its arguments through. If no homeserver URL is given, it uses `MATRIX_HOMESERVER_URL`. The bot is `@subbot:matrix.org`, whose client API is at `https://matrix-client.matrix.org`. `-d` turns on debug logging; `RUST_LOG` overrides the log filter entirely.
 
-`MATRIX_USERNAME` and `MATRIX_PASSWORD` must be set in the environment. Locally they come from the `[env]` section of `mise.local.toml`, which is gitignored because it holds real credentials. The `-d` flag enables debug logging and sets `Thread.abort_on_exception = true`.
+Environment variables (locally set in the `[env]` section of `mise.local.toml`, which is gitignored because it holds real credentials):
 
-The Ruby version is pinned in `.tool-versions`.
+- `MATRIX_USERNAME`, `MATRIX_PASSWORD`: required, used only for the first login.
+- `MATRIX_RECOVERY_KEY`: the account's recovery key. Needed only to restore the bot's cross-signing identity on a new device.
+- `SUBBOT_DATA_DIR`: where the session and key store live. Defaults to `data/`.
 
-## Linting
+## Development
 
 ```bash
-bundle exec rubocop
+cargo build
+cargo test                # unit tests
+cargo test duration       # run tests whose name matches "duration"
+cargo clippy --all-targets
+cargo fmt                 # max_width is 120, see rustfmt.toml
 ```
+
+Tests cover pure logic only. To check behaviour end to end, run the bot and send commands in a room or DM it has joined.
 
 ## Architecture
 
-`MatrixBot` (in `lib/matrix_bot.rb`) owns the sync loop and routes incoming `m.room.message` events to command handlers. On startup it does one empty sync to discard stale messages before entering the main loop.
+- `src/main.rs` parses arguments and environment into `bot::Config`.
+- `src/bot.rs` owns login, encryption setup, event handlers and the sync loop.
+- `src/commands/` holds the commands and the registry.
 
-Commands live in `lib/` as plain Ruby classes. `MatrixBot::COMMANDS` is the registry. Each command class must implement:
+### Encryption and the data directory
 
-- `self.command` — the trigger string (e.g. `"!ping"`)
-- `self.respond_to?(message_body)` — returns true if this command should handle the message
-- `initialize(client)` — receives the `MatrixSdk::Client` instance
-- `handle(message)` — processes the event and sends a reply
+Element encrypts DMs by default and only sends message keys to devices that their owner has cross-signed. So the bot needs a persistent device with its own cross-signing identity. Most of the startup logic exists for this:
 
-To add a new command: create a class in `lib/`, add it to `COMMANDS` in `lib/matrix_bot.rb`, and `require_relative` it there.
+1. **Session.** The first run logs in with the password and saves the session to `data/session.json`. Later runs restore it, so the device ID and keys stay the same. Never log in again on every start: each new device loses the keys of the old one.
+2. **Key store.** Encryption keys live in the SQLite store at `data/store`. If `data/` is lost, delete it completely; the bot then logs in as a new device.
+3. **Cross-signing.** `EncryptionSettings::auto_enable_cross_signing` creates the account's cross-signing identity the first time. The server accepts that first upload without extra authentication.
+4. **Recovery.** `setup_encryption` creates a recovery key once and logs it; it should be saved as `MATRIX_RECOVERY_KEY`. If the account already has a cross-signing identity but this device isn't signed (for example after `data/` was deleted), the bot uses `MATRIX_RECOVERY_KEY` to sign itself. Without the key it logs a warning, and encrypted rooms won't work.
 
-How dispatch works:
+`session.json` holds an access token and the store holds private keys, so `data/` is gitignored.
 
-- Only `m.text` messages are routed. The body is stripped of surrounding whitespace before `respond_to?` sees it, but `handle` receives the raw event, so it reads `message.content[:body]` itself.
-- The first matching class in `COMMANDS` wins, and a new instance is created for each message, so commands keep no state between messages.
-- The class-level `respond_to?` overrides Ruby's `Object.respond_to?` on that class. Match against the message body only.
-- If a handler raises, `on_message` logs the error and re-raises it. The sync loop then rescues it, sleeps for 5 seconds and keeps syncing.
+### Sync and dispatch
 
-How replies are sent:
+- The invite handler is registered before the first sync, so invites that arrived while the bot was offline are still accepted. Joins are retried with backoff.
+- That first sync runs before the message handler is registered, so commands sent while the bot was offline are ignored.
+- `on_message` gets messages that the SDK has already decrypted. It ignores everything except `m.text` messages from other users, then calls `commands::dispatch`.
+- If a command returns an error, it's logged and the bot carries on. Sync errors are retried every 5 seconds, except a rejected access token, which stops the bot.
 
-- For plain text, use `room.send_notice` (see `Echo`).
-- For rich replies, build the event hash (`body`, `format: "org.matrix.custom.html"`, `formatted_body`, `msgtype: "m.notice"`, `m.relates_to`) and send it with `client.api.send_message_event` (see `Ping` and `Volunteer`).
+### Commands
 
-## Code style
+Each command is a module in `src/commands/` with `pub async fn handle(message: Message) -> anyhow::Result<()>`. To add one, create the module, declare it in `src/commands/mod.rs` and add it to `COMMANDS`, a static registry of triggers and handlers:
 
-RuboCop is configured with hash rockets (`{:key => value}`), double-quoted strings, trailing dots on multiline method chains, and consistent array/hash indentation. See `.rubocop.yml` for full config.
+- The first entry whose `trigger` the trimmed message body starts with handles the message.
+- `Message::arguments(trigger)` returns the text after the trigger.
+- Reply with `message.room.send(...)`, using `RoomMessageEventContent::notice_plain` or `notice_html`. For custom fields, use `send_raw` with JSON, as `ping` does with maubot's pong format.
+- Both methods encrypt automatically in encrypted rooms.
+- Pass user-supplied text through `escape_html` before putting it in a `formatted_body`.
+
+`example.rb` is an untracked leftover from the old Ruby version of the bot. It's reference material only.

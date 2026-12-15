@@ -1,0 +1,42 @@
+mod bot;
+mod commands;
+
+use std::{env, path::PathBuf};
+
+use anyhow::{Context, bail};
+use tracing_subscriber::EnvFilter;
+
+const USAGE: &str = "Usage: subbot [-d] <homeserver_url>";
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let mut args: Vec<String> = env::args().skip(1).collect();
+
+    let debug = args.first().is_some_and(|arg| arg == "-d");
+    if debug {
+        args.remove(0);
+    }
+
+    let default_filter = if debug {
+        "info,subbot=debug,matrix_sdk=debug"
+    } else {
+        "info,matrix_sdk=warn"
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| default_filter.into()))
+        .init();
+
+    let [homeserver_url] = args.as_slice() else {
+        bail!(USAGE);
+    };
+
+    let config = bot::Config {
+        homeserver_url: homeserver_url.clone(),
+        username: env::var("MATRIX_USERNAME").context("Set MATRIX_USERNAME and MATRIX_PASSWORD")?,
+        password: env::var("MATRIX_PASSWORD").context("Set MATRIX_USERNAME and MATRIX_PASSWORD")?,
+        recovery_key: env::var("MATRIX_RECOVERY_KEY").ok().filter(|key| !key.is_empty()),
+        data_dir: env::var("SUBBOT_DATA_DIR").map_or_else(|_| PathBuf::from("data"), PathBuf::from),
+    };
+
+    bot::run(config).await
+}
