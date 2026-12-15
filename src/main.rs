@@ -41,6 +41,14 @@ async fn main() -> anyhow::Result<()> {
             .context(USAGE)?,
         _ => bail!(USAGE),
     };
+    let homeserver_url = homeserver_url.trim().to_owned();
+    // Debug formatting shows stray quotes from environment files.
+    let parsed = reqwest::Url::parse(&homeserver_url).with_context(|| {
+        format!("The homeserver URL {homeserver_url:?} isn't a full URL, e.g. https://matrix-client.matrix.org")
+    })?;
+    if !matches!(parsed.scheme(), "https" | "http") {
+        bail!("The homeserver URL {homeserver_url:?} must start with https://");
+    }
 
     let config = bot::Config {
         homeserver_url,
