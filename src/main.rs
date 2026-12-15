@@ -1,5 +1,6 @@
 mod bot;
 mod commands;
+mod db;
 
 use std::{env, path::PathBuf};
 

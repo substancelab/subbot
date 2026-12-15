@@ -1,5 +1,7 @@
 mod echo;
 mod ping;
+mod register;
+mod unregister;
 mod volunteer;
 
 use std::{future::Future, pin::Pin};
@@ -7,12 +9,15 @@ use std::{future::Future, pin::Pin};
 use matrix_sdk::{Room, ruma::events::room::message::OriginalSyncRoomMessageEvent};
 use tracing::info;
 
+use crate::db::Db;
+
 /// A text message that may contain a command, along with the room it was sent
 /// in. Encrypted messages arrive here already decrypted.
 pub struct Message {
     pub room: Room,
     pub event: OriginalSyncRoomMessageEvent,
     pub body: String,
+    pub db: Db,
 }
 
 impl Message {
@@ -42,6 +47,14 @@ pub static COMMANDS: &[Command] = &[
     Command {
         trigger: "!ping",
         handler: |message| Box::pin(ping::handle(message)),
+    },
+    Command {
+        trigger: "!register",
+        handler: |message| Box::pin(register::handle(message)),
+    },
+    Command {
+        trigger: "!unregister",
+        handler: |message| Box::pin(unregister::handle(message)),
     },
     Command {
         trigger: "!volunteer",

@@ -48,6 +48,15 @@ Element encrypts DMs by default and only sends message keys to devices that thei
 
 `session.json` holds an access token and the store holds private keys, so `data/` is gitignored.
 
+### Database
+
+`src/db.rs` holds the bot's own data in `data/subbot.db` (SQLite, through the same `rusqlite` version `matrix-sdk` uses, so only one SQLite is linked). Handlers reach it through `message.db`.
+
+- **Keys.** Users are keyed by their Matrix user ID (`event.sender`). Never use display names, which anyone can set to anything.
+- **User data.** `!unregister` deletes the user's row, and it must delete everything stored about them. Foreign keys are switched on, so any new table holding per-user data needs `user_id TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE`.
+- **Migrations.** `MIGRATIONS` lists the schema changes in order, and `PRAGMA user_version` records how many have run. To change the schema, append a new entry; never edit an existing one.
+- **Locking.** Queries run synchronously behind a mutex. That's fine while they're tiny.
+
 ### Sync and dispatch
 
 - The invite handler is registered before the first sync, so invites that arrived while the bot was offline are still accepted. Joins are retried with backoff.

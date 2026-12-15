@@ -6,6 +6,7 @@ use matrix_sdk::{
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     encryption::{EncryptionSettings, recovery::RecoveryState},
+    event_handler::Ctx,
     ruma::{
         api::error::ErrorKind,
         events::room::{
@@ -17,7 +18,10 @@ use matrix_sdk::{
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
-use crate::commands::{self, Message};
+use crate::{
+    commands::{self, Message},
+    db::Db,
+};
 
 pub struct Config {
     pub homeserver_url: String,
@@ -58,6 +62,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     setup_encryption(&client, &config).await?;
 
+    let db = Db::open(&config.data_dir.join("subbot.db"))?;
+    client.add_event_handler_context(db);
     client.add_event_handler(on_message);
 
     info!(
@@ -233,7 +239,7 @@ async fn on_invite(event: StrippedRoomMemberEvent, client: Client, room: Room) {
     });
 }
 
-async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Client) {
+async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Client, Ctx(db): Ctx<Db>) {
     if room.state() != RoomState::Joined || Some(event.sender.as_ref()) == client.user_id() {
         return;
     }
@@ -242,7 +248,7 @@ async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Cli
     };
 
     let body = text.body.clone();
-    if let Err(error) = commands::dispatch(Message { room, event, body }).await {
+    if let Err(error) = commands::dispatch(Message { room, event, body, db }).await {
         error!("Command failed: {error:#}");
     }
 }
