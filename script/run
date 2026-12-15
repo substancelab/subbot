@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Launch the bot. Usage: script/run [-d] <homeserver_url>
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+exec bundle exec ruby bot.rb "$@"
