@@ -12,7 +12,7 @@ cd "$RELEASE_DIR"
 : "${SUBBOT_DOWNLOAD_TOKEN:?Set SUBBOT_DOWNLOAD_TOKEN to a GitHub token that can read this repository}"
 repository="${SUBBOT_REPOSITORY:-substancelab/subbot}"
 api="https://api.github.com/repos/$repository"
-asset="subbot-$(uname -m)"   # subbot-x86_64 or subbot-aarch64
+asset="subbot-$(uname -m)"   # CI only builds subbot-aarch64
 tag="build-$REVISION"
 
 github() {
@@ -39,7 +39,8 @@ print(ids[0] if ids else "")' "$1" <<<"$release"
 binary_id=$(asset_id "$asset")
 checksum_id=$(asset_id "$asset.sha256")
 if [ -z "$binary_id" ] || [ -z "$checksum_id" ]; then
-  echo "The CI build for $REVISION has no $asset binary" >&2
+  echo "The CI build for $REVISION has no $asset binary. CI only builds for the" >&2
+  echo "architectures in .github/workflows/deploy.yml; add $(uname -m) there." >&2
   exit 1
 fi
 

@@ -123,7 +123,7 @@ The bot keeps its login, encryption keys and database in `data/`. Keep that fold
 The bot runs as a worker process on a native Hatchbox cluster. Nothing is compiled on the server. Each push to `main` runs the **Build and deploy** workflow (`.github/workflows/deploy.yml`):
 
 1. It checks formatting, runs clippy and runs the tests.
-2. It builds Linux binaries for x86_64 and ARM, inside Ubuntu 22.04 so they run on any server Hatchbox supports.
+2. It builds a Linux binary for ARM (`aarch64`, the Hatchbox server's architecture) inside Ubuntu 22.04, so it runs on any server Hatchbox supports.
 3. It publishes them as a GitHub pre-release tagged `build-<commit>`. Only the 10 newest are kept.
 4. It deploys that commit to Hatchbox with [Hatchbox's deploy action](https://github.com/hatchboxio/github-hatchbox-deploy-action).
 

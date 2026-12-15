@@ -38,9 +38,9 @@ jobs:
     needs: test
     strategy:
       matrix:
+        # The Hatchbox server is ARM. For an x86_64 server, add
+        # `- arch: x86_64` with `runner: ubuntu-24.04`.
         include:
-          - arch: x86_64
-            runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}

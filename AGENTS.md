@@ -31,7 +31,7 @@ Production runs on a native Hatchbox cluster as a worker process with the comman
 `.github/workflows/deploy.yml` runs on each push to `main`:
 
 1. fmt, clippy with `-D warnings`, and the tests
-2. release builds for `x86_64` and `aarch64`, inside an `ubuntu:22.04` container so the binary needs only Ubuntu 22.04's glibc
+2. a release build for `aarch64` only, the production server's architecture (add `x86_64` to the matrix if that changes), inside an `ubuntu:22.04` container so the binary needs only Ubuntu 22.04's glibc
 3. a pre-release tagged `build-<full sha>`, with assets `subbot-<arch>` and `subbot-<arch>.sha256`; only the newest 10 are kept
 4. a deploy of that exact commit through `hatchboxio/github-hatchbox-deploy-action@v2`
 
