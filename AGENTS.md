@@ -7,10 +7,10 @@ A Matrix chat bot written in Ruby using the `matrix_sdk` gem. It connects to a M
 ## Running the bot
 
 ```bash
-script/run [-d] <homeserver_url>
+script/run [-d] [homeserver_url]
 ```
 
-`script/run` changes to the repo root and runs `bundle exec ruby bot.rb`, passing its arguments through.
+`script/run` changes to the repo root and runs `bundle exec ruby bot.rb`, passing its arguments through. If no homeserver URL is given, it uses `MATRIX_HOMESERVER_URL`. The bot is `@subbot:matrix.org`, whose client API is at `https://matrix-client.matrix.org`.
 
 `MATRIX_USERNAME` and `MATRIX_PASSWORD` must be set in the environment. Locally they come from the `[env]` section of `mise.local.toml`, which is gitignored because it holds real credentials. The `-d` flag enables debug logging and sets `Thread.abort_on_exception = true`.
 
