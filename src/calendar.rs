@@ -102,10 +102,22 @@ pub struct Event {
 }
 
 impl Calendar {
-    /// `json` is the contents of the service account's JSON key file.
-    pub fn from_key(json: &str) -> anyhow::Result<Self> {
+    /// `key` is the contents of the service account's JSON key file, either as
+    /// is or base64-encoded. Base64 is for places like systemd environment
+    /// files, which can't hold multi-line values and strip backslashes.
+    pub fn from_key(key: &str) -> anyhow::Result<Self> {
+        let key = key.trim();
+        let json = if key.starts_with('{') {
+            key.to_owned()
+        } else {
+            use base64::Engine as _;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(key)
+                .context("The service account key is neither JSON nor base64-encoded JSON")?;
+            String::from_utf8(bytes).context("The base64-encoded service account key isn't text")?
+        };
         let key: ServiceAccountKey =
-            serde_json::from_str(json).context("GOOGLE_SERVICE_ACCOUNT_KEY isn't a service account JSON key")?;
+            serde_json::from_str(&json).context("The service account key isn't a valid service account JSON key")?;
         let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
 
         Ok(Self {
@@ -258,6 +270,17 @@ mod tests {
         let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
         let token = jsonwebtoken::encode(&header, &claims, &calendar.key).unwrap();
         assert_eq!(token.split('.').count(), 3);
+    }
+
+    #[test]
+    fn accepts_base64_encoded_keys() {
+        use base64::Engine as _;
+        let json = include_str!("../tests/fixtures/service-account.json");
+        let encoded = base64::engine::general_purpose::STANDARD.encode(json);
+
+        let calendar = super::Calendar::from_key(&encoded).unwrap();
+        assert_eq!(calendar.client_email, "subbot-test@example.iam.gserviceaccount.com");
+        assert!(super::Calendar::from_key("not a key").is_err());
     }
 
     #[test]

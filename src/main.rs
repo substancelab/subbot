@@ -101,7 +101,8 @@ fn float_config() -> anyhow::Result<Option<bot::FloatConfig>> {
 }
 
 /// The Google service account's JSON key, either inline in
-/// `GOOGLE_SERVICE_ACCOUNT_KEY` (handy where only env vars can be set) or in
+/// `GOOGLE_SERVICE_ACCOUNT_KEY` (handy where only env vars can be set; may be
+/// base64-encoded, see `Calendar::from_key`) or in
 /// the file named by `GOOGLE_SERVICE_ACCOUNT_KEY_FILE`.
 fn calendar_key() -> anyhow::Result<Option<String>> {
     let inline = env::var("GOOGLE_SERVICE_ACCOUNT_KEY")

@@ -111,7 +111,7 @@ It needs Rust (see `.tool-versions`). Set these environment variables, for examp
 | `MATRIX_USERNAME`, `MATRIX_PASSWORD` | The bot's account |
 | `MATRIX_RECOVERY_KEY` | The account's recovery key, needed for encrypted rooms on a new device |
 | `GITHUB_CLIENT_ID` | Enables the `!github` commands, see below |
-| `GOOGLE_SERVICE_ACCOUNT_KEY` or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | A Google service account's JSON key, inline or as a file path, so `!today` can show calendar events, see below |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` | A Google service account's JSON key, inline (as JSON or base64-encoded JSON) or as a file path, so `!today` can show calendar events, see below |
 | `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL` | Let `!today` show Float projects, see below. Set both or neither. |
 | `SUBBOT_TIMEZONE` | The time zone that decides what "today" is for `!today`. Defaults to `Europe/Copenhagen`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` | Enable the `!google` commands, see below. Set all three or none. |
@@ -144,7 +144,7 @@ In the app's settings on Hatchbox:
    |---|---|
    | `SUBBOT_DATA_DIR` | A directory **outside** the release directories, e.g. `/home/deploy/subbot/data`. The bot's Matrix device, encryption keys and database live here, and they must survive deploys. |
    | `SUBBOT_DEVICE_NAME` | e.g. `subbot (production)` |
-   | `GOOGLE_SERVICE_ACCOUNT_KEY` | The service account's whole JSON key, pasted in as the value. Hatchbox can't upload files. |
+   | `GOOGLE_SERVICE_ACCOUNT_KEY` | The service account's JSON key, **base64-encoded** on one line: `base64 -i key.json \| tr -d '\n'`. Hatchbox can't upload files, and the raw JSON doesn't survive its systemd environment file, which can't hold multi-line values and strips backslashes. |
 
 Things to know:
 
@@ -187,7 +187,7 @@ The bot reads calendars through a Google service account with domain-wide delega
    ```
    https://www.googleapis.com/auth/calendar.readonly
    ```
-5. Set `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` to the key file's path, or paste the file's contents into `GOOGLE_SERVICE_ACCOUNT_KEY`, and restart the bot.
+5. Set `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` to the key file's path, or put the file's contents into `GOOGLE_SERVICE_ACCOUNT_KEY` (base64-encode it first on Hatchbox, see [Deploying to Hatchbox](#deploying-to-hatchbox)), and restart the bot.
 
 Delegation can take a few minutes to take effect. Until it does, `!today` shows that Google refused access to the calendar.
 
