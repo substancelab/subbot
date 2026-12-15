@@ -120,11 +120,20 @@ The bot keeps its login, encryption keys and database in `data/`. Keep that fold
 
 ### Deploying to Hatchbox
 
-The bot runs as a worker process on a native Hatchbox cluster. Hatchbox only installs Ruby and Node there, so `.hatchbox/build` compiles the bot on the server during each deploy:
+The bot runs as a worker process on a native Hatchbox cluster. Nothing is compiled on the server. Each push to `main` runs the **Build and deploy** workflow (`.github/workflows/deploy.yml`):
 
-- It installs rustup once into the deploy user's home. `rust-toolchain.toml` then picks the Rust version.
-- It runs `cargo build --release --locked`, keeping compiled dependencies in `$DIR/cargo-target` so later deploys only recompile the bot. The first deploy takes 10–15 minutes and needs about 2 GB of RAM and 3 GB of disk.
-- It copies the binary to `bin/subbot` in the release.
+1. It checks formatting, runs clippy and runs the tests.
+2. It builds Linux binaries for x86_64 and ARM, inside Ubuntu 22.04 so they run on any server Hatchbox supports.
+3. It publishes them as a GitHub pre-release tagged `build-<commit>`. Only the 10 newest are kept.
+4. It deploys that commit to Hatchbox with [Hatchbox's deploy action](https://github.com/hatchboxio/github-hatchbox-deploy-action).
+
+During the deploy, `.hatchbox/build` downloads the binary for the server's architecture from that release, checks its checksum and installs it as `bin/subbot`.
+
+One-time setup:
+
+1. **Turn off automatic deploys** on the Hatchbox app's Repository tab. CI starts deploys once the binaries exist; a deploy started by a push alone would find no build.
+2. **GitHub secret:** add `HATCHBOX_DEPLOY_KEY` to the repository. The key is in the deploy URL on the Hatchbox app's Repository tab.
+3. **Download token:** create a fine-grained GitHub token with read-only **Contents** access to this repository. Add it to the Hatchbox app as `SUBBOT_DOWNLOAD_TOKEN`.
 
 In the app's settings on Hatchbox:
 
@@ -139,6 +148,7 @@ In the app's settings on Hatchbox:
 
 Things to know:
 
+- **Deploying a commit by hand.** Run the **Build and deploy** workflow from GitHub's Actions tab. A deploy started from Hatchbox only works for commits CI has already built.
 - **First start.** Production logs in as a new Matrix device with an empty database. It needs `MATRIX_RECOVERY_KEY` to cross-sign itself, and users have to `!register` and sign in again there.
 - **Backups.** Back up `SUBBOT_DATA_DIR`. If it's lost, the bot logs in as a new device and has to recover its identity with the recovery key.
 - **Only one bot.** Run one bot at a time. A local copy running against the same Matrix account answers every command too.

@@ -26,11 +26,18 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 
 ## Deployment
 
-Production runs on a native Hatchbox cluster as a worker process with the command `bin/subbot`. Hatchbox doesn't support Rust, so `.hatchbox/build` does three things:
+Production runs on a native Hatchbox cluster as a worker process with the command `bin/subbot`. The server compiles nothing.
 
-- installs rustup if it's missing
-- builds with `CARGO_TARGET_DIR=$DIR/cargo-target`, which persists across releases, so dependencies aren't recompiled each deploy
-- copies the binary to `bin/subbot` in the release
+`.github/workflows/deploy.yml` runs on each push to `main`:
+
+1. fmt, clippy with `-D warnings`, and the tests
+2. release builds for `x86_64` and `aarch64`, inside an `ubuntu:22.04` container so the binary needs only Ubuntu 22.04's glibc
+3. a pre-release tagged `build-<full sha>`, with assets `subbot-<arch>` and `subbot-<arch>.sha256`; only the newest 10 are kept
+4. a deploy of that exact commit through `hatchboxio/github-hatchbox-deploy-action@v2`
+
+`.hatchbox/build` downloads `subbot-$(uname -m)` from the `build-$REVISION` release, using `SUBBOT_DOWNLOAD_TOKEN`, checks it against the checksum file and installs it as `bin/subbot`. Hatchbox's auto-deploy on push must stay off, otherwise deploys race CI.
+
+Warnings fail CI, so keep `cargo clippy --all-targets -- -D warnings` clean locally.
 
 Some consequences for development:
 

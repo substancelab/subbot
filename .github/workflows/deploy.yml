@@ -1,0 +1,113 @@
+# Tests and builds the bot on every push to main, publishes the binaries as a
+# GitHub release for the commit, and deploys that commit to Hatchbox.
+# .hatchbox/build on the server downloads the binary; nothing compiles there.
+#
+# Needs the repository secret HATCHBOX_DEPLOY_KEY: the deploy key in the URL
+# on the Hatchbox app's Repository tab.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push cancels an older run that's still building or waiting, so an
+# older commit can never be deployed after a newer one.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rustup is preinstalled on GitHub's runners and installs the toolchain
+      # pinned in rust-toolchain.toml.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Build against Ubuntu 22.04's glibc, the oldest Hatchbox supports, so the
+    # binary runs on any of its servers.
+    container: ubuntu:22.04
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl build-essential ca-certificates git
+      - uses: actions/checkout@v4
+      - name: Install rustup
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo build --release --locked
+      - name: Package
+        run: |
+          cp target/release/subbot "subbot-${{ matrix.arch }}"
+          sha256sum "subbot-${{ matrix.arch }}" > "subbot-${{ matrix.arch }}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subbot-${{ matrix.arch }}
+          path: subbot-${{ matrix.arch }}*
+          retention-days: 7
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: build-${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: subbot-*
+          merge-multiple: true
+
+      - name: Publish the binaries
+        run: |
+          gh release create "$TAG" subbot-* \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Build ${GITHUB_SHA::7}" \
+            --notes "Binaries built by CI for ${GITHUB_SHA}. Downloaded by .hatchbox/build when this commit is deployed."
+
+      - name: Remove all but the 10 newest builds
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" --yes --cleanup-tag
+            done
+
+      - name: Deploy to Hatchbox
+        uses: hatchboxio/github-hatchbox-deploy-action@v2
+        with:
+          deploy_key: ${{ secrets.HATCHBOX_DEPLOY_KEY }}
+          sha: ${{ github.sha }}
