@@ -191,11 +191,15 @@ async fn login(config: &Config) -> anyhow::Result<Client> {
             config.data_dir.display()
         );
     }
+    // The store is created before logging in, so a failed first login leaves
+    // one behind without a session. Without a session nothing in it can be
+    // used, so start over instead of refusing to start.
     if stored.is_none() && store_path.exists() {
-        bail!(
-            "Found a key store but no session in {}. Delete it to log in as a new device.",
+        warn!(
+            "Found a key store but no session in {}, probably from a failed login. Deleting it.",
             config.data_dir.display()
         );
+        fs::remove_dir_all(&store_path).context("Couldn't delete the leftover key store")?;
     }
 
     let client = Client::builder()
