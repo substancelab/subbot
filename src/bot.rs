@@ -76,6 +76,10 @@ struct StoredSession {
 }
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    // The database in here is opened before the first login would create it.
+    fs::create_dir_all(&config.data_dir)
+        .with_context(|| format!("Couldn't create the data directory {}", config.data_dir.display()))?;
+
     // Before logging in, so configuration mistakes show up right away.
     let services = services(&config)?;
     let client = login(&config).await?;
