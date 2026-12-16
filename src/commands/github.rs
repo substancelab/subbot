@@ -2,7 +2,7 @@ use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
 use tracing::{info, warn};
 
 use super::{Message, escape_html};
-use crate::github::{GitHub, TokenRevoked};
+use crate::github::{GitHub, Issue, TokenRevoked};
 
 const HELP: &str = "GitHub commands (in a direct message with me):
 !github login - link your GitHub account
@@ -157,24 +157,81 @@ async fn search(message: &Message, github: &GitHub, query: &str, description: &s
         format!("Your {description}:")
     };
 
-    let mut plain = heading.clone();
-    let mut html = format!("<p>{}</p><ul>", escape_html(&heading));
-    for item in &results.items {
-        let kind = if item.is_pull_request() { "PR" } else { "Issue" };
-        let reference = format!("{kind} {}#{}", item.repository(), item.number);
-        plain.push_str(&format!("\n- {reference} {} {}", item.title, item.html_url));
-        html.push_str(&format!(
-            r#"<li><a href="{}">{}</a> {}</li>"#,
-            escape_html(&item.html_url),
-            escape_html(&reference),
-            escape_html(&item.title)
-        ));
-    }
-    html.push_str("</ul>");
-
+    let (plain, html) = format_items(&heading, &results.items);
     message
         .room
         .send(RoomMessageEventContent::notice_html(plain, html))
         .await?;
     Ok(())
+}
+
+/// The items grouped by repository, each group under a heading with the
+/// repository's name. Repositories appear in the order of their first item,
+/// so the most recently updated one comes first.
+fn format_items(heading: &str, items: &[Issue]) -> (String, String) {
+    let mut groups: Vec<(&str, Vec<&Issue>)> = Vec::new();
+    for item in items {
+        match groups
+            .iter_mut()
+            .find(|(repository, _)| *repository == item.repository())
+        {
+            Some((_, group)) => group.push(item),
+            None => groups.push((item.repository(), vec![item])),
+        }
+    }
+
+    let mut plain = heading.to_owned();
+    let mut html = format!("<p>{}</p>", escape_html(heading));
+    for (repository, group) in groups {
+        plain.push_str(&format!("\n\n{repository}"));
+        html.push_str(&format!("<p><strong>{}</strong></p><ul>", escape_html(repository)));
+        for item in group {
+            let kind = if item.is_pull_request() { "PR" } else { "Issue" };
+            let reference = format!("{kind} #{}", item.number);
+            plain.push_str(&format!("\n- {reference} {} {}", item.title, item.html_url));
+            html.push_str(&format!(
+                r#"<li><a href="{}">{}</a> {}</li>"#,
+                escape_html(&item.html_url),
+                escape_html(&reference),
+                escape_html(&item.title)
+            ));
+        }
+        html.push_str("</ul>");
+    }
+    (plain, html)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_items;
+    use crate::github::Issue;
+
+    fn issue(url: &str, title: &str, pull_request: bool) -> Issue {
+        let number: u64 = url.rsplit('/').next().unwrap().parse().unwrap();
+        let mut json = serde_json::json!({ "number": number, "title": title, "html_url": url });
+        if pull_request {
+            json["pull_request"] = serde_json::json!({});
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn items_are_grouped_by_repository() {
+        let items = [
+            issue("https://github.com/acme/web/pull/12", "Checkout", true),
+            issue("https://github.com/acme/api/issues/3", "Timeouts", false),
+            issue("https://github.com/acme/web/issues/9", "Typo", false),
+        ];
+        let (plain, html) = format_items("Your stuff:", &items);
+        assert_eq!(
+            plain,
+            "Your stuff:\n\n\
+             acme/web\n\
+             - PR #12 Checkout https://github.com/acme/web/pull/12\n\
+             - Issue #9 Typo https://github.com/acme/web/issues/9\n\n\
+             acme/api\n\
+             - Issue #3 Timeouts https://github.com/acme/api/issues/3"
+        );
+        assert!(html.contains("<p><strong>acme/web</strong></p><ul><li>"));
+    }
 }
