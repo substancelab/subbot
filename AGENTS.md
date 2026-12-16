@@ -21,6 +21,7 @@ Environment variables (locally set in the `[env]` section of `mise.local.toml`, 
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN`: a Google OAuth client of type "TVs and Limited Input devices", and the Workspace domain allowed to sign in. Set all three or none; a partial set stops the bot at startup. If none are set, the `!google` commands are disabled.
 - `FLOAT_API_TOKEN`, `FLOAT_CONTACT_EMAIL`: a Float API token, and the contact email Float requires in the User-Agent. Set both or neither; without them, `!today` leaves out Float projects.
 - `GOOGLE_SERVICE_ACCOUNT_KEY` (the JSON itself, or the JSON base64-encoded; production must use base64, because systemd environment files mangle multi-line values and backslashes) or `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` (a path to it), not both: a Google service account key with domain-wide delegation for `calendar.readonly`. Without it, `!today` leaves out calendar events. Real key files belong outside the repo or in the gitignored `secrets/`.
+- `MITE_ACCOUNT`: the subdomain of the mite account (`example` for `https://example.mite.de`). If it isn't set, the `!mite` commands are disabled and `!today` leaves out tracked time. Each user links mite with their own API key, so there's no shared secret.
 - `SUBBOT_TIMEZONE`: the IANA time zone that decides what "today" is for `!today` and the morning greeting. Defaults to `Europe/Copenhagen`. The time zone database is bundled into the binary (jiff's `tzdb-bundle-always`), so this works on systems without tzdata.
 - `SUBBOT_DEVICE_NAME`: the device's display name, shown in clients' session lists. Defaults to `subbot (<hostname>)`. The bot renames its device on startup if the name has changed.
 
@@ -128,15 +129,26 @@ Command helpers shared by all commands: `message.reply(text)` and `message.is_pr
 - **What's skipped.** Canceled events, events the user declined, and `workingLocation` markers.
 - **Signing backend.** `jsonwebtoken` uses the `aws_lc_rs` backend, the same crypto library rustls already pulls in. The test in `calendar.rs` signs with `tests/fixtures/service-account.json`, a throwaway key that exists only for tests, so a broken backend setup fails the tests rather than production.
 
+### mite
+
+`src/mite.rs` is a client for mite, the time tracking tool. `src/commands/mite.rs` builds `!mite` on top of it: `login`, `logout`, `today`, `log`, `start` and `stop`.
+
+- **Per-user API keys.** Users paste their own key with `!mite login <key>`; it's stored in `mite_accounts`. A shared admin key could read and write everyone's entries, but mite only lets a key start and stop its owner's timer.
+- **Keeping the key secret.** `!mite` only works in DMs. The bot redacts the message containing the key (if it can't, it asks the user to delete it), and `commands::loggable` keeps the key out of the command log. Add any new command that takes a secret to `loggable`.
+- **Rejected keys.** HTTP 401 is surfaced as `KeyRejected`; the bot then unlinks the account and asks the user to log in again.
+- **Picking projects.** `!mite log 1h30 acme website / development: note`. A project matches if its "Customer: Project" label contains every word typed, ignoring case; an exact name wins. Ambiguous input gets a list of candidates instead of a guess.
+- **Creating entries.** mite's response to creating an entry leaves out the customer and project names, so replies describe the entry from what was picked.
+- **The daily check.** On the first activity of a weekday (the same trigger as the morning greeting, claimed once a day with `db.claim_mite_check`), the bot warns in the DM where the user logged in if a timer is still running from an earlier day, or if the previous workday has more than 10 hours tracked. It's on for everyone who links mite.
+
 ### Today
 
-`src/commands/today.rs` fetches the calendar section and the Float section concurrently. Each one is left out when its integration isn't configured, and if one fails, it shows an error line without hiding the other.
+`src/commands/today.rs` fetches the calendar, Float and mite sections concurrently. Each one is left out when its integration isn't configured (mite also when the user hasn't linked it), and if one fails, it shows an error line without hiding the others. Calendar and Float need the user's `!google login` email; a user who has only linked mite still gets their tracked time.
 
 ### Morning greeting
 
 `src/commands/morning.rs` holds `!morning on|off` and `on_activity`, which sends `today::summary` to the DM where the user turned it on, the first time they show up on a weekday.
 
-- **Activity, not presence.** matrix.org has presence switched off, so "showing up" means any `m.room.message` (not just commands) or read receipt from the user in any room the bot is in. `bot::on_message` and `bot::on_receipt` spawn `on_activity` for each.
+- **Activity, not presence.** matrix.org has presence switched off, so "showing up" means any `m.room.message` (not just commands) or read receipt from the user in any room the bot is in. `bot::on_message` and `bot::on_receipt` spawn `commands::on_activity` for each, which runs the morning greeting and the mite check.
 - **Once a day.** `db.claim_morning_greeting` checks and updates `last_greeted` in one `UPDATE … RETURNING`, so simultaneous messages and receipts send one greeting. It runs on every message and receipt, so it must stay cheap. Turning greetings on sets `last_greeted` to today, so the first greeting comes the next day.
 
 ### Sync and dispatch

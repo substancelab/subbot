@@ -1,20 +1,21 @@
 use jiff::{Timestamp, civil::Date};
-use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+use matrix_sdk::ruma::{UserId, events::room::message::RoomMessageEventContent};
 use tracing::warn;
 
-use super::{Message, Services, escape_html};
+use super::{Message, Services, escape_html, mite};
 use crate::{
     calendar::Event,
     float::{Allocation, Day},
 };
 
-/// `!today` shows the sender's calendar events and Float projects for today.
-/// Both are looked up by the email address they proved with `!google login`,
-/// and each part is left out when its integration isn't configured.
+/// `!today` shows the sender's calendar events, Float projects and tracked
+/// time for today. Calendar and Float are looked up by the email address they
+/// proved with `!google login`, mite with their own API key. Each part is left
+/// out when its integration isn't configured.
 pub async fn handle(message: Message) -> anyhow::Result<()> {
-    if message.calendar.is_none() && message.float.is_none() {
+    if !has_anything(&message.services) {
         return message
-            .reply("Neither Google Calendar nor Float is set up on this bot.")
+            .reply("None of Google Calendar, Float or mite is set up on this bot.")
             .await;
     }
 
@@ -23,13 +24,15 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
         return message.reply("!today only works in a direct message with me.").await;
     }
 
-    let Some(email) = message.db.google_email(&message.event.sender)? else {
+    let user_id = &message.event.sender;
+    let email = message.db.google_email(user_id)?;
+    if email.is_none() && message.db.mite_account(user_id)?.is_none() {
         return message
-            .reply("Sign in with your work Google account first with !google login, so I know who you are.")
+            .reply("Sign in with your work Google account first with !google login (or link mite with !mite login), so I know who you are.")
             .await;
-    };
+    }
 
-    let (plain, html) = summary(&message.services, &email).await;
+    let (plain, html) = summary(&message.services, user_id, email.as_deref()).await;
     message
         .room
         .send(RoomMessageEventContent::notice_html(plain, html))
@@ -37,21 +40,40 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Today's calendar events and Float projects for the person with this
-/// verified email address, as plain text and HTML. Used by `!today` and the
-/// morning greeting.
-pub async fn summary(services: &Services, email: &str) -> (String, String) {
+/// Whether any integration `!today` shows is configured.
+pub fn has_anything(services: &Services) -> bool {
+    services.calendar.is_some() || services.float.is_some() || services.mite.is_some()
+}
+
+/// Today's calendar events, Float projects and tracked time for the user, as
+/// plain text and HTML. `email` is their verified email address; without it,
+/// the calendar and Float are left out. Used by `!today` and the morning
+/// greeting.
+pub async fn summary(services: &Services, user_id: &UserId, email: Option<&str>) -> (String, String) {
     let today = Timestamp::now().to_zoned_datetime(services.time_zone.clone()).date();
 
-    // Fetch both at once; a failure in one shouldn't hide the other.
-    let (events, day) = tokio::join!(
-        calendar_section(services, email, today),
-        float_section(services, email, today)
+    // Fetch everything at once; a failure in one part shouldn't hide the others.
+    let (events, day, tracked) = tokio::join!(
+        async {
+            match email {
+                Some(email) => calendar_section(services, email, today).await,
+                None => None,
+            }
+        },
+        async {
+            match email {
+                Some(email) => float_section(services, email, today).await,
+                None => None,
+            }
+        },
+        mite_section(services, user_id, today)
     );
+    let sign_in = (email.is_none() && (services.calendar.is_some() || services.float.is_some()))
+        .then(|| Section::text("Sign in with !google login to also see your calendar and projects here.".to_owned()));
 
     let mut plain = format!("Today, {}", today.strftime("%A %-d %B"));
     let mut html = format!("<p><strong>{}</strong></p>", escape_html(&plain));
-    for section in [events, day].into_iter().flatten() {
+    for section in [events, day, tracked, sign_in].into_iter().flatten() {
         plain.push_str(&format!("\n\n{}", section.plain));
         html.push_str(&section.html);
     }
@@ -59,15 +81,15 @@ pub async fn summary(services: &Services, email: &str) -> (String, String) {
 }
 
 /// A titled part of the reply.
-struct Section {
-    plain: String,
-    html: String,
+pub struct Section {
+    pub plain: String,
+    pub html: String,
 }
 
 impl Section {
     /// A section with a heading and a bulleted list. Each item may have a
     /// second, emphasized line.
-    fn list(heading: &str, items: &[(String, Option<String>)]) -> Self {
+    pub fn list(heading: &str, items: &[(String, Option<String>)]) -> Self {
         let mut plain = heading.to_owned();
         let mut html = format!("<p>{}</p><ul>", escape_html(heading));
         for (line, detail) in items {
@@ -83,7 +105,7 @@ impl Section {
         Self { plain, html }
     }
 
-    fn text(text: String) -> Self {
+    pub fn text(text: String) -> Self {
         Self {
             html: format!("<p>{}</p>", escape_html(&text)),
             plain: text,
@@ -120,6 +142,25 @@ async fn float_section(services: &Services, email: &str, today: Date) -> Option<
         Err(error) => {
             warn!("Couldn't read the Float schedule of {email}: {error:#}");
             Section::text(format!("Projects: couldn't read your Float schedule ({error})."))
+        }
+    })
+}
+
+/// Left out when mite isn't configured or the user hasn't linked it.
+async fn mite_section(services: &Services, user_id: &UserId, today: Date) -> Option<Section> {
+    let mite = services.mite.as_ref()?;
+    let account = match services.db.mite_account(user_id) {
+        Ok(account) => account?,
+        Err(error) => {
+            warn!("Couldn't look up the mite account of {user_id}: {error:#}");
+            return None;
+        }
+    };
+    Some(match mite.entries(&account.api_key, today).await {
+        Ok(entries) => mite::section(&entries, &services.time_zone),
+        Err(error) => {
+            warn!("Couldn't read the mite entries of {user_id}: {error:#}");
+            Section::text(format!("Tracked: couldn't read your mite entries ({error})."))
         }
     })
 }

@@ -1,19 +1,21 @@
 use jiff::{Timestamp, ZonedDateTime, civil::Weekday};
 use matrix_sdk::{
-    Client, RoomState,
+    Client,
     ruma::{UserId, events::room::message::RoomMessageEventContent},
 };
 use tracing::{info, warn};
 
-use super::{Message, Services, escape_html, today};
+use super::{Message, Services, escape_html, joined_room, today};
 
 /// `!morning on|off` turns the morning greeting on or off: on weekdays, the
 /// first time the sender shows up in any room the bot is in (by sending a
 /// message or reading one), the bot sends `!today` to this DM.
 pub async fn handle(message: Message) -> anyhow::Result<()> {
-    if message.calendar.is_none() && message.float.is_none() {
+    if !today::has_anything(&message.services) {
         return message
-            .reply("Neither Google Calendar nor Float is set up on this bot, so there's nothing to greet you with.")
+            .reply(
+                "None of Google Calendar, Float or mite is set up on this bot, so there's nothing to greet you with.",
+            )
             .await;
     }
 
@@ -26,9 +28,9 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
     let user_id = &message.event.sender;
     match message.arguments("!morning").split_whitespace().next().unwrap_or("") {
         "on" => {
-            if message.db.google_email(user_id)?.is_none() {
+            if message.db.google_email(user_id)?.is_none() && message.db.mite_account(user_id)?.is_none() {
                 return message
-                    .reply("Send !register and sign in with !google login first, so I know whose day to show.")
+                    .reply("Send !register and sign in with !google login (or link mite with !mite login) first, so I know whose day to show.")
                     .await;
             }
             // Counting today as done means the first greeting comes tomorrow,
@@ -91,10 +93,7 @@ async fn greet(client: &Client, services: &Services, user_id: &UserId) -> anyhow
         return Ok(());
     };
 
-    let room = client
-        .get_room(<&matrix_sdk::ruma::RoomId>::try_from(room_id.as_str())?)
-        .filter(|room| room.state() == RoomState::Joined);
-    let Some(room) = room else {
+    let Some(room) = joined_room(client, &room_id)? else {
         // They left the DM, so there's nowhere to greet them.
         warn!("Turning off morning greetings for {user_id}: the bot is no longer in {room_id}");
         services.db.disable_morning_greetings(user_id)?;
@@ -102,17 +101,17 @@ async fn greet(client: &Client, services: &Services, user_id: &UserId) -> anyhow
     };
 
     let salutation = salutation(now.hour());
-    let content = match services.db.google_email(user_id)? {
-        Some(email) => {
-            let (plain, html) = today::summary(services, &email).await;
-            RoomMessageEventContent::notice_html(
-                format!("{salutation}!\n\n{plain}"),
-                format!("<p>{}!</p>{html}", escape_html(salutation)),
-            )
-        }
-        None => RoomMessageEventContent::notice_plain(format!(
+    let email = services.db.google_email(user_id)?;
+    let content = if email.is_some() || services.db.mite_account(user_id)?.is_some() {
+        let (plain, html) = today::summary(services, user_id, email.as_deref()).await;
+        RoomMessageEventContent::notice_html(
+            format!("{salutation}!\n\n{plain}"),
+            format!("<p>{}!</p>{html}", escape_html(salutation)),
+        )
+    } else {
+        RoomMessageEventContent::notice_plain(format!(
             "{salutation}! Sign in with !google login again to see your day here, or turn this off with !morning off."
-        )),
+        ))
     };
 
     room.send(content).await?;

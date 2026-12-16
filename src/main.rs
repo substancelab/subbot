@@ -5,6 +5,7 @@ mod db;
 mod float;
 mod github;
 mod google;
+mod mite;
 
 use std::{env, io::IsTerminal, path::PathBuf};
 
@@ -64,6 +65,10 @@ async fn main() -> anyhow::Result<()> {
         google: google_config()?,
         float: float_config()?,
         calendar_key: calendar_key()?,
+        mite_account: env::var("MITE_ACCOUNT")
+            .ok()
+            .map(|account| account.trim().to_owned())
+            .filter(|account| !account.is_empty()),
         time_zone: env::var("SUBBOT_TIMEZONE")
             .ok()
             .filter(|zone| !zone.is_empty())

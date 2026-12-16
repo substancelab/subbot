@@ -24,11 +24,12 @@ use tracing::{error, info, warn};
 
 use crate::{
     calendar::Calendar,
-    commands::{self, Message, Services, morning},
+    commands::{self, Message, Services},
     db::Db,
     float::Float,
     github::GitHub,
     google::Google,
+    mite::Mite,
 };
 
 pub struct Config {
@@ -51,6 +52,10 @@ pub struct Config {
     /// delegation for `calendar.readonly`. Without it, `!today` leaves out
     /// calendar events.
     pub calendar_key: Option<String>,
+    /// The subdomain of the mite account, e.g. `example` for
+    /// `https://example.mite.de`. Without it, `!mite` is disabled and `!today`
+    /// leaves out tracked time.
+    pub mite_account: Option<String>,
     /// The IANA time zone that decides what "today" is for `!today`.
     pub time_zone: String,
 }
@@ -164,12 +169,21 @@ fn services(config: &Config) -> anyhow::Result<Services> {
         }
     };
 
+    let mite = match &config.mite_account {
+        Some(account) => Some(Mite::new(account)?),
+        None => {
+            info!("MITE_ACCOUNT isn't set, so the !mite commands are disabled");
+            None
+        }
+    };
+
     Ok(Services {
         db: Db::open(&config.data_dir.join("subbot.db"))?,
         github,
         google,
         float,
         calendar,
+        mite,
         time_zone: jiff::tz::TimeZone::get(&config.time_zone)
             .with_context(|| format!("Unknown time zone {}", config.time_zone))?,
     })
@@ -340,7 +354,7 @@ async fn on_message(event: OriginalSyncRoomMessageEvent, room: Room, client: Cli
     // Any message counts as showing up, not just commands.
     let sender = event.sender.clone();
     let greeting_services = services.clone();
-    tokio::spawn(async move { morning::on_activity(client, greeting_services, &sender).await });
+    tokio::spawn(async move { commands::on_activity(client, greeting_services, &sender).await });
 
     let MessageType::Text(text) = &event.content.msgtype else {
         return;
@@ -383,6 +397,6 @@ async fn on_receipt(
 
     for user_id in users {
         let (client, services) = (client.clone(), services.clone());
-        tokio::spawn(async move { morning::on_activity(client, services, &user_id).await });
+        tokio::spawn(async move { commands::on_activity(client, services, &user_id).await });
     }
 }

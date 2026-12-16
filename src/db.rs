@@ -30,6 +30,15 @@ const MIGRATIONS: &[&str] = &[
         room_id TEXT NOT NULL,
         last_greeted TEXT NOT NULL
     )",
+    "CREATE TABLE mite_accounts (
+        user_id TEXT PRIMARY KEY NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+        mite_user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        api_key TEXT NOT NULL,
+        room_id TEXT NOT NULL,
+        last_checked TEXT NOT NULL,
+        linked_at INTEGER NOT NULL
+    )",
 ];
 
 /// The bot's own data, separate from the SDK's key store. Users are keyed by
@@ -47,6 +56,18 @@ pub struct User {
 pub struct GitHubAccount {
     pub login: String,
     pub access_token: String,
+}
+
+pub struct MiteAccount {
+    /// The user's name in mite.
+    pub name: String,
+    pub api_key: String,
+}
+
+/// Where to send the daily mite check, and the key to run it with.
+pub struct MiteCheck {
+    pub room_id: String,
+    pub api_key: String,
 }
 
 impl Db {
@@ -242,6 +263,78 @@ impl Db {
             .optional()?;
         Ok(room_id)
     }
+
+    pub fn mite_account(&self, user_id: &UserId) -> anyhow::Result<Option<MiteAccount>> {
+        let account = self
+            .connection()
+            .query_row(
+                "SELECT name, api_key FROM mite_accounts WHERE user_id = ?1",
+                params![user_id.as_str()],
+                |row| {
+                    Ok(MiteAccount {
+                        name: row.get(0)?,
+                        api_key: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(account)
+    }
+
+    /// Links the user to a mite account, replacing any earlier link. The daily
+    /// check goes to `room_id`, starting the day after `today` (YYYY-MM-DD).
+    /// The user must be registered.
+    pub fn link_mite(
+        &self,
+        user_id: &UserId,
+        mite_user_id: u64,
+        name: &str,
+        api_key: &str,
+        room_id: &str,
+        today: &str,
+    ) -> anyhow::Result<()> {
+        let now: i64 = MilliSecondsSinceUnixEpoch::now().get().into();
+        self.connection().execute(
+            "INSERT INTO mite_accounts (user_id, mite_user_id, name, api_key, room_id, last_checked, linked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (user_id) DO UPDATE SET
+                 mite_user_id = ?2, name = ?3, api_key = ?4, room_id = ?5, last_checked = ?6, linked_at = ?7",
+            params![user_id.as_str(), mite_user_id, name, api_key, room_id, today, now],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false if the user had no linked account.
+    pub fn unlink_mite(&self, user_id: &UserId) -> anyhow::Result<bool> {
+        let deleted = self.connection().execute(
+            "DELETE FROM mite_accounts WHERE user_id = ?1",
+            params![user_id.as_str()],
+        )?;
+        Ok(deleted == 1)
+    }
+
+    /// Marks the user's mite account as checked on `today` (YYYY-MM-DD), and
+    /// returns what's needed to check it, or `None` if they haven't linked
+    /// mite or were already checked today. Like `claim_morning_greeting`, this
+    /// runs on every message and receipt, so it's one cheap statement.
+    pub fn claim_mite_check(&self, user_id: &UserId, today: &str) -> anyhow::Result<Option<MiteCheck>> {
+        let check = self
+            .connection()
+            .query_row(
+                "UPDATE mite_accounts SET last_checked = ?2
+                 WHERE user_id = ?1 AND last_checked < ?2
+                 RETURNING room_id, api_key",
+                params![user_id.as_str(), today],
+                |row| {
+                    Ok(MiteCheck {
+                        room_id: row.get(0)?,
+                        api_key: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(check)
+    }
 }
 
 #[cfg(test)]
@@ -345,6 +438,48 @@ mod tests {
             .unwrap();
         db.unregister_user(alice).unwrap();
         assert_eq!(db.morning_greeting_room(alice).unwrap(), None, "deleted with the user");
+    }
+
+    #[test]
+    fn mite_accounts_are_checked_once_a_day_and_deleted_with_the_user() {
+        let db = Db::open_in_memory().unwrap();
+        let alice = user_id!("@alice:example.org");
+
+        assert!(
+            db.link_mite(alice, 1, "Alice", "key", "!dm:example.org", "2026-12-15")
+                .is_err(),
+            "unregistered users can't link"
+        );
+        db.register_user(alice).unwrap();
+        assert!(
+            db.claim_mite_check(alice, "2026-12-16").unwrap().is_none(),
+            "not linked"
+        );
+
+        db.link_mite(alice, 1, "Alice", "key", "!dm:example.org", "2026-12-15")
+            .unwrap();
+        assert_eq!(db.mite_account(alice).unwrap().unwrap().name, "Alice");
+        assert!(
+            db.claim_mite_check(alice, "2026-12-15").unwrap().is_none(),
+            "not on the day of linking"
+        );
+        let check = db.claim_mite_check(alice, "2026-12-16").unwrap().unwrap();
+        assert_eq!(
+            (check.room_id.as_str(), check.api_key.as_str()),
+            ("!dm:example.org", "key")
+        );
+        assert!(
+            db.claim_mite_check(alice, "2026-12-16").unwrap().is_none(),
+            "once a day"
+        );
+
+        assert!(db.unlink_mite(alice).unwrap());
+        assert!(!db.unlink_mite(alice).unwrap());
+
+        db.link_mite(alice, 1, "Alice", "key", "!dm:example.org", "2026-12-16")
+            .unwrap();
+        db.unregister_user(alice).unwrap();
+        assert!(db.mite_account(alice).unwrap().is_none(), "deleted with the user");
     }
 
     #[test]
