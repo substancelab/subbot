@@ -83,11 +83,10 @@ Calendar:
 - 13:00–14:00 Acme review (tentative)
 
 Projects:
-- Off: Doctor (2 h)
-- Acme: Website, Frontend (4.5 h)
+- Off: Doctor
+- Acme: Website, Frontend
   Checkout flow
-- Internal (1 h, tentative)
-Total: 5.5 h
+- Internal (tentative)
 ```
 
 - **What's shown.**

@@ -32,8 +32,6 @@ pub struct Person {
 #[derive(Deserialize)]
 struct Task {
     project_id: u64,
-    /// Hours per day.
-    hours: f64,
     /// The project task's name, e.g. "Design".
     #[serde(default)]
     name: Option<String>,
@@ -56,10 +54,6 @@ struct TimeOff {
     timeoff_type_name: Option<String>,
     start_date: Date,
     end_date: Date,
-    #[serde(default)]
-    hours: Option<f64>,
-    #[serde(default)]
-    full_day: Option<i64>,
     #[serde(default)]
     people_ids: Vec<u64>,
     /// `-1` = declined, `1` = tentative, `2` = confirmed.
@@ -89,14 +83,11 @@ pub struct Allocation {
     pub project: String,
     pub task: Option<String>,
     pub notes: Option<String>,
-    pub hours: f64,
     pub tentative: bool,
 }
 
 pub struct Absence {
     pub kind: String,
-    /// `None` for a full day.
-    pub hours: Option<f64>,
     pub tentative: bool,
 }
 
@@ -156,7 +147,6 @@ impl Float {
                 project,
                 task: task.name.filter(|name| !name.is_empty()),
                 notes: task.notes.filter(|notes| !notes.is_empty()),
-                hours: task.hours,
                 tentative: task.status == Some(1),
             });
         }
@@ -166,7 +156,6 @@ impl Float {
             .filter(|entry| entry.people_ids.contains(&person.people_id) && entry.is_on(date))
             .map(|entry| Absence {
                 kind: entry.timeoff_type_name.unwrap_or_else(|| "Time off".to_owned()),
-                hours: if entry.full_day == Some(1) { None } else { entry.hours },
                 tentative: entry.status == Some(1),
             })
             .collect();
@@ -228,7 +217,6 @@ mod tests {
     fn task(status: Option<i64>, task_days: Option<Vec<jiff::civil::Date>>) -> Task {
         Task {
             project_id: 1,
-            hours: 8.0,
             name: None,
             notes: None,
             status,
@@ -266,8 +254,6 @@ mod tests {
             timeoff_type_name: Some("Vacation".into()),
             start_date: date(2026, 12, 14),
             end_date: date(2026, 12, 18),
-            hours: None,
-            full_day: Some(1),
             people_ids: vec![1],
             status,
         };

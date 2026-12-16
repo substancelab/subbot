@@ -67,7 +67,7 @@ struct Section {
 impl Section {
     /// A section with a heading and a bulleted list. Each item may have a
     /// second, emphasized line.
-    fn list(heading: &str, items: &[(String, Option<String>)], footer: Option<String>) -> Self {
+    fn list(heading: &str, items: &[(String, Option<String>)]) -> Self {
         let mut plain = heading.to_owned();
         let mut html = format!("<p>{}</p><ul>", escape_html(heading));
         for (line, detail) in items {
@@ -80,10 +80,6 @@ impl Section {
             html.push_str("</li>");
         }
         html.push_str("</ul>");
-        if let Some(footer) = footer {
-            plain.push_str(&format!("\n{footer}"));
-            html.push_str(&format!("<p>{}</p>", escape_html(&footer)));
-        }
         Self { plain, html }
     }
 
@@ -144,7 +140,7 @@ fn format_events(events: &[Event]) -> Section {
             (format!("{when} {}{tentative}", event.summary), None)
         })
         .collect();
-    Section::list("Calendar:", &items, None)
+    Section::list("Calendar:", &items)
 }
 
 fn format_day(day: &Day) -> Section {
@@ -154,25 +150,16 @@ fn format_day(day: &Day) -> Section {
 
     let mut items = Vec::new();
     for absence in &day.time_off {
-        let length = match absence.hours {
-            Some(hours) => format!("{} h", format_hours(hours)),
-            None => "full day".to_owned(),
-        };
-        let tentative = if absence.tentative { ", tentative" } else { "" };
-        items.push((format!("Off: {} ({length}{tentative})", absence.kind), None));
+        let tentative = if absence.tentative { " (tentative)" } else { "" };
+        items.push((format!("Off: {}{tentative}", absence.kind), None));
     }
     for allocation in &day.allocations {
         items.push((describe(allocation), allocation.notes.clone()));
     }
-
-    let footer = (day.allocations.len() > 1).then(|| {
-        let total: f64 = day.allocations.iter().map(|allocation| allocation.hours).sum();
-        format!("Total: {} h", format_hours(total))
-    });
-    Section::list("Projects:", &items, footer)
+    Section::list("Projects:", &items)
 }
 
-/// "Client: Project, task (6 h)".
+/// "Client: Project, task", with "(tentative)" if it is.
 fn describe(allocation: &Allocation) -> String {
     let mut text = match &allocation.client {
         Some(client) => format!("{client}: {}", allocation.project),
@@ -181,16 +168,10 @@ fn describe(allocation: &Allocation) -> String {
     if let Some(task) = &allocation.task {
         text.push_str(&format!(", {task}"));
     }
-    let tentative = if allocation.tentative { ", tentative" } else { "" };
-    text.push_str(&format!(" ({} h{tentative})", format_hours(allocation.hours)));
+    if allocation.tentative {
+        text.push_str(" (tentative)");
+    }
     text
-}
-
-/// "6", "7.5" or "2.25"; Float allows fractions of hours.
-fn format_hours(hours: f64) -> String {
-    let rounded = (hours * 100.0).round() / 100.0;
-    let text = format!("{rounded:.2}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 #[cfg(test)]
@@ -233,7 +214,6 @@ mod tests {
                     project: "Website".into(),
                     task: Some("Frontend".into()),
                     notes: Some("Checkout flow".into()),
-                    hours: 4.5,
                     tentative: false,
                 },
                 Allocation {
@@ -241,13 +221,11 @@ mod tests {
                     project: "Internal".into(),
                     task: None,
                     notes: None,
-                    hours: 1.0,
                     tentative: true,
                 },
             ],
             time_off: vec![Absence {
                 kind: "Doctor".into(),
-                hours: Some(2.0),
                 tentative: false,
             }],
         };
@@ -255,10 +233,9 @@ mod tests {
         assert_eq!(
             format_day(&day).plain,
             "Projects:\n\
-             - Off: Doctor (2 h)\n\
-             - Acme: Website, Frontend (4.5 h)\n  Checkout flow\n\
-             - Internal (1 h, tentative)\n\
-             Total: 5.5 h"
+             - Off: Doctor\n\
+             - Acme: Website, Frontend\n  Checkout flow\n\
+             - Internal (tentative)"
         );
     }
 
