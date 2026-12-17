@@ -36,7 +36,7 @@ Link your GitHub account, and the bot can list your pull requests and issues acr
 | `!github login` | Links your GitHub account |
 | `!github prs` | Your open pull requests |
 | `!github reviews` | Open pull requests waiting for your review |
-| `!github me` | Open issues and pull requests assigned to you |
+| `!github me` | Open issues and pull requests assigned to you, and unreviewed pull requests waiting for your review (or your team's) |
 | `!github logout` | Unlinks your GitHub account and deletes your token |
 
 Lists show the 20 most recently updated items, with links to GitHub, and skip archived repositories. Each item is labelled `PR` or `Issue`.

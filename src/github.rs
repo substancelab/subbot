@@ -157,13 +157,20 @@ impl GitHub {
     }
 
     /// Searches issues and pull requests the token can see, most recently
-    /// updated first. `query` uses GitHub's search syntax.
+    /// updated first. `query` uses GitHub's search syntax, including `AND`,
+    /// `OR` and parentheses, which the REST API only accepts with
+    /// `advanced_search=true`.
     pub async fn search_issues(&self, token: &str, query: &str, limit: u8) -> anyhow::Result<SearchResults> {
         let limit = limit.to_string();
         self.get(
             token,
             "https://api.github.com/search/issues",
-            &[("q", query), ("sort", "updated"), ("per_page", &limit)],
+            &[
+                ("q", query),
+                ("advanced_search", "true"),
+                ("sort", "updated"),
+                ("per_page", &limit),
+            ],
         )
         .await
     }

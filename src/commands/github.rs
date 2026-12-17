@@ -9,7 +9,7 @@ const HELP: &str = "GitHub commands (in a direct message with me):
 !github logout - unlink it and forget the token
 !github prs - your open pull requests
 !github reviews - pull requests waiting for your review
-!github me - open issues and pull requests assigned to you";
+!github me - everything you need to handle: issues and pull requests assigned to you, and unreviewed pull requests waiting for your review";
 
 /// How many results the list commands show.
 const LIMIT: u8 = 20;
@@ -50,14 +50,9 @@ pub async fn handle(message: Message) -> anyhow::Result<()> {
         }
         "me" => {
             // Without an `is:issue` or `is:pr` qualifier, search returns both.
-            let query = "is:open archived:false assignee:@me";
-            search(
-                &message,
-                &github,
-                query,
-                "open issues and pull requests assigned to you",
-            )
-            .await
+            // `review-requested` also matches requests to a team the user is in.
+            let query = "is:open archived:false (assignee:@me OR (is:pr review:none review-requested:@me))";
+            search(&message, &github, query, "open issues and pull requests to handle").await
         }
         _ => status(&message).await,
     }
